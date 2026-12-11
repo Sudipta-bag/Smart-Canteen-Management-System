@@ -1,0 +1,359 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  CASHIER
+  KITCHEN
+  STAFF
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+  RESERVED
+  CLEANING
+}
+
+enum OrderStatus {
+  PENDING
+  PREPARING
+  READY
+  SERVED
+  COMPLETED
+  CANCELLED
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  NET_BANKING
+  WALLET
+}
+
+enum InventoryStatus {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+}
+
+model Branch {
+  id              String      @id @default(cuid())
+  name            String
+  slug            String      @unique
+  location        String
+  description     String?
+  image           String?
+  contactPhone    String?
+  prepTimeLabel   String      @default("10-15 mins")
+  acceptDineIn    Boolean     @default(true)
+  acceptTakeaway  Boolean     @default(true)
+  gstPercent      Float       @default(5)
+  packagingCharge Float       @default(0)
+  rating          Float       @default(0)
+  isOpen          Boolean     @default(true)
+  themeColor      String      @default("peach")
+  iconKey         String      @default("cafeteria")
+  openHours       String      @default("8:00 AM - 9:00 PM")
+  openTime        String      @default("08:00")
+  closeTime       String      @default("21:00")
+  menuItems      MenuItem[]
+  tables         Table[]
+  inventoryItems Inventory[]
+  managers       Customer[]
+  orders         Order[]
+  notifications  Notification[]
+  reviews        Review[]
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String?  @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model OtpVerification {
+  id         String   @id @default(cuid())
+  identifier String
+  channel    String
+  otpHash    String
+  expiresAt  DateTime
+  attempts   Int      @default(0)
+  consumed   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, consumed])
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(STAFF)
+  isActive     Boolean  @default(true)
+  orders       Order[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Customer {
+  id               String   @id @default(cuid())
+  name             String
+  accountType      String   @default("STUDENT")
+  email            String?  @unique
+  phone            String?  @unique
+  passwordHash     String?
+  studentOrStaffId String?  @unique
+  rollNumber       String?
+  department       String?
+  semester         String?
+  branchId         String?
+  branch           Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  loyaltyPoints    Int            @default(0)
+  walletBalance    Float          @default(500)
+  orders           Order[]
+  notifications    Notification[]
+  reviews          Review[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([branchId])
+}
+
+model MenuItem {
+  id             String      @id @default(cuid())
+  name           String
+  description    String?
+  category       String
+  price          Float
+  image          String?
+  iconKey        String      @default("dish")
+  isAvailable    Boolean     @default(true)
+  isArchived     Boolean     @default(false)
+  isVeg          Boolean     @default(true)
+  prepTimeMins   Int         @default(10)
+  rating         Float       @default(0)
+  branchId       String?
+  branch         Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  orderItems     OrderItem[]
+  inventoryItems Inventory[]
+  reviews        Review[]
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([category])
+  @@index([branchId])
+  @@index([isAvailable])
+}
+
+model Table {
+  id          String      @id @default(cuid())
+  tableNumber Int
+  label       String?
+  capacity    Int         @default(4)
+  status      TableStatus @default(AVAILABLE)
+  location    String?
+  branchId    String?
+  branch      Branch?     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  orders      Order[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([branchId, tableNumber])
+  @@index([branchId])
+}
+
+model Order {
+  id            String         @id @default(cuid())
+  orderNumber   String         @unique
+  couponToken   String?
+  status        OrderStatus    @default(PENDING)
+  orderType     OrderType      @default(DINE_IN)
+  paymentStatus PaymentStatus  @default(UNPAID)
+  paymentMethod PaymentMethod?
+  subtotal      Float          @default(0)
+  tax           Float          @default(0)
+  discount      Float          @default(0)
+  totalAmount   Float          @default(0)
+  notes         String?
+  branchId      String?
+  branch        Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  tableId       String?
+  table         Table?         @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  customerId    String?
+  customer      Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  userId        String?
+  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items              OrderItem[]
+  paymentTransaction PaymentTransaction?
+  reviews            Review[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([status])
+  @@index([branchId])
+  @@index([paymentStatus])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id         String   @id @default(cuid())
+  orderId    String
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  quantity   Int      @default(1)
+  unitPrice  Float
+  totalPrice Float
+  notes      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+model Inventory {
+  id            String          @id @default(cuid())
+  itemName      String
+  sku           String?
+  category      String
+  quantity      Float           @default(0)
+  unit          String          @default("pcs")
+  minThreshold  Float           @default(5)
+  costPerUnit   Float           @default(0)
+  supplier      String?
+  status        InventoryStatus @default(IN_STOCK)
+  branchId      String?
+  branch        Branch?         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  menuItemId    String?
+  menuItem      MenuItem?       @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  lastRestocked DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@unique([branchId, itemName])
+  @@index([branchId])
+  @@index([status])
+  @@index([category])
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  recipientId String
+  recipient   Customer  @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  branchId    String?
+  branch      Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  title       String
+  message     String
+  category    String    @default("GENERAL")
+  link        String?
+  isRead      Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  @@index([recipientId, isRead, createdAt])
+  @@index([branchId, createdAt])
+}
+
+model PaymentTransaction {
+  id             String   @id @default(cuid())
+  gatewayOrderId String   @unique
+  transactionRef String?  @unique
+  orderId        String?  @unique
+  order          Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  branchId       String?
+  customerId     String?
+  amount         Float
+  method         String
+  upiApp         String?
+  upiId          String?
+  upiUri         String?
+  status         String   @default("INITIATED")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([customerId, createdAt])
+  @@index([branchId, status])
+}
+
+model SupportTicket {
+  id         String   @id @default(cuid())
+  ticketCode String   @unique
+  name       String
+  contact    String
+  category   String   @default("Login / OTP Issue")
+  message    String
+  status     String   @default("OPEN")
+  resolvedBy String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model Review {
+  id         String    @id @default(cuid())
+  orderId    String
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branchId   String
+  branch     Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  menuItemId String?
+  menuItem   MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  targetType String    @default("BRANCH") // "BRANCH" | "MENU_ITEM"
+  targetKey  String    // "BRANCH" | "ITEM:<menuItemId>"
+  rating     Int
+  comment    String?
+  tags       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([orderId, targetKey])
+  @@index([branchId, targetType, createdAt])
+  @@index([menuItemId, targetType, createdAt])
+  @@index([customerId, createdAt])
+}
+
+model SystemSetting {
+  id                    String   @id @default("default")
+  platformName          String   @default("CanteenX")
+  universityName        String   @default("The Neotia University")
+  helpDeskEmail         String   @default("canteen.helpdesk@tnu.in")
+  helpDeskPhone         String   @default("+91 33 7100 0000")
+  merchantUpiId         String   @default("canteenx.campus@okicici")
+  merchantPayeeName     String   @default("CanteenX")
+  defaultGstPercent     Float    @default(5)
+  allowUpiPayment       Boolean  @default(true)
+  allowCashPayment      Boolean  @default(true)
+  allowSelfRegistration Boolean  @default(true)
+  orderingEnabled       Boolean  @default(true)
+  maintenanceMessage    String   @default("Campus ordering is temporarily paused by administration.")
+  allowReviews          Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}

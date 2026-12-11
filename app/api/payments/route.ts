@@ -1,0 +1,100 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import {
+  cancelPaymentTransaction,
+  initiateUpiPayment,
+} from "@/services/orderService";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    const gatewayOrderId = searchParams.get("gatewayOrderId");
+
+    if (gatewayOrderId) {
+      const tx = await prisma.paymentTransaction.findFirst({
+        where: { gatewayOrderId, customerId: session.customerId },
+      });
+      if (!tx) {
+        return NextResponse.json(
+          { error: "Payment transaction not found." },
+          { status: 404 }
+        );
+      }
+      return NextResponse.json({ transaction: tx });
+    }
+
+    const transactions = await prisma.paymentTransaction.findMany({
+      where: { customerId: session.customerId },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    return NextResponse.json({ transactions });
+  } catch (error) {
+    console.error("GET /api/payments error:", error);
+    return NextResponse.json(
+      { error: "Failed to load payment status." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getServerSession();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Please sign in to make a payment." },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json();
+    const action = String(body?.action || "initiate");
+
+    if (action === "cancel") {
+      if (!body?.gatewayOrderId) {
+        return NextResponse.json(
+          { error: "gatewayOrderId is required." },
+          { status: 400 }
+        );
+      }
+      await cancelPaymentTransaction(
+        String(body.gatewayOrderId),
+        session.customerId
+      );
+      return NextResponse.json({ ok: true, status: "CANCELLED" });
+    }
+
+    if (action === "initiate") {
+      const paymentSession = await initiateUpiPayment({
+        branchId: body?.branchId || undefined,
+        customerId: session.customerId,
+        tableId: body?.tableId || undefined,
+        orderType: body?.orderType || "TAKEAWAY",
+        upiApp: typeof body?.upiApp === "string" ? body.upiApp : "Navi",
+        upiId: typeof body?.upiId === "string" ? body.upiId : undefined,
+        items: body?.items,
+      });
+
+      return NextResponse.json({ payment: paymentSession }, { status: 201 });
+    }
+
+    return NextResponse.json({ error: "Unsupported payment action." }, { status: 400 });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to initiate payment.";
+    console.error("POST /api/payments error:", error);
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}

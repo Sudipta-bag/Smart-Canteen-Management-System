@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --brand-navy: #141728;
+    --brand-navy-deep: #0f1221;
+    --brand-orange: #f96d2f;
+    --brand-orange-hover: #e45a1e;
+    --brand-cream: #fff5ef;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #f8f9fc;
+    color: #141728;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal Swiggy/Zomato category pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
