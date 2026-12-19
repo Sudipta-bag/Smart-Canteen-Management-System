@@ -109,3 +109,66 @@ export function computeBranchStatus(
     istNowFormatted: ist.formatted,
   };
 }
+
+export function getIstDateKey(dateInput: Date | string = new Date()): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const year = parts.find((p) => p.type === "year")?.value ?? "";
+  const month = parts.find((p) => p.type === "month")?.value ?? "";
+  const day = parts.find((p) => p.type === "day")?.value ?? "";
+  return year && month && day ? `${year}-${month}-${day}` : "";
+}
+
+export function formatOrderDate(dateInput: Date | string): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function formatOrderTime(dateInput: Date | string): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+export function formatOrderDateTime(dateInput: Date | string): string {
+  const dateStr = formatOrderDate(dateInput);
+  const timeStr = formatOrderTime(dateInput);
+  if (!dateStr && !timeStr) return "";
+  return `${dateStr}, ${timeStr}`;
+}
+
+export function formatRelativeOrderDateTime(dateInput: Date | string): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const orderKey = getIstDateKey(d);
+  const todayKey = getIstDateKey(now);
+  const yesterdayKey = getIstDateKey(new Date(now.getTime() - 86_400_000));
+  const datePart = formatOrderDate(d);
+  const timePart = formatOrderTime(d);
+
+  if (orderKey === todayKey) {
+    return `Today, ${datePart} • ${timePart}`;
+  }
+  if (orderKey === yesterdayKey) {
+    return `Yesterday, ${datePart} • ${timePart}`;
+  }
+  return `${datePart} • ${timePart}`;
+}

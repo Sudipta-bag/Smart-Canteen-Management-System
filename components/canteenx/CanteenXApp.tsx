@@ -10,7 +10,6 @@ import {
   Phone,
   Search,
   ShoppingBag,
-  Sparkles,
   Star,
 } from "lucide-react";
 import { BranchDTO, CartItem, MenuItemDTO } from "@/types/menu";
@@ -19,7 +18,6 @@ import { TableDTO } from "@/types/table";
 import { SessionUser } from "@/types/user";
 import { CategoryFilter } from "@/components/menu/CategoryFilter";
 import { MenuGrid } from "@/components/menu/MenuGrid";
-import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
 import {
   fetchAuthSession,
@@ -34,6 +32,7 @@ import { BranchSelector } from "./BranchSelector";
 import { CartDrawer } from "./CartDrawer";
 import { PaymentMeta, PaymentView } from "./PaymentView";
 import { CouponView } from "./CouponView";
+import { MyOrdersModal, ReorderPayload } from "./MyOrdersPanel";
 import { OrderReviewModal, ReviewSubmitResponse } from "./OrderReviewPanel";
 import { ReviewsModalTarget, ReviewsSheetModal } from "./ReviewsSheetModal";
 
@@ -95,6 +94,7 @@ export function CanteenXApp() {
   const [myOrdersOpen, setMyOrdersOpen] = useState(false);
   const [myOrders, setMyOrders] = useState<OrderDTO[]>([]);
   const [loadingMenu, setLoadingMenu] = useState(false);
+  const [reorderNotice, setReorderNotice] = useState<string | null>(null);
   const [reviewOrderTarget, setReviewOrderTarget] = useState<OrderDTO | null>(null);
   const [reviewsModalTarget, setReviewsModalTarget] =
     useState<ReviewsModalTarget | null>(null);
@@ -310,13 +310,14 @@ export function CanteenXApp() {
         : [];
       setBranches(loadedBranches);
 
-      // Restore deep-linked canteen if ?branch=... is present and user is signed in
+      // Restore deep-linked order coupon or canteen if ?order=... or ?branch=... is present and user is signed in
       if (
         typeof window !== "undefined" &&
         sessionData.authenticated &&
         sessionData.user
       ) {
         const params = new URLSearchParams(window.location.search);
+        const orderParam = params.get("order");
         const branchParam = params.get("branch");
         const matchedBranch = branchParam
           ? loadedBranches.find(
@@ -325,19 +326,89 @@ export function CanteenXApp() {
             )
           : undefined;
 
-        if (matchedBranch) {
+        let restoredOrder = false;
+        if (orderParam && orderParam !== "1") {
+          try {
+            const ordRes = await fetch(
+              `/api/orders/${encodeURIComponent(orderParam)}`,
+              { cache: "no-store" }
+            );
+            if (ordRes.ok) {
+              const ordData = await ordRes.json();
+              if (ordData?.order) {
+                setConfirmedOrder(ordData.order);
+                setStep("coupon");
+                window.history.replaceState(
+                  {
+                    cxStep: "coupon",
+                    branchId: ordData.order.branch?.id ?? null,
+                    couponOrderNumber: ordData.order.orderNumber,
+                  } satisfies CxHistoryState,
+                  "",
+                  buildStepUrl("coupon", matchedBranch, ordData.order.orderNumber)
+                );
+                restoredOrder = true;
+              }
+            }
+          } catch {
+            // ignore deep-link restore failure
+          }
+        }
+
+        if (!restoredOrder && matchedBranch) {
+          let pendingReorder: ReorderPayload | null = null;
+          try {
+            const rawReorder = window.sessionStorage.getItem("canteenx_pending_reorder");
+            if (rawReorder) {
+              const parsed = JSON.parse(rawReorder) as ReorderPayload;
+              if (parsed?.branch?.id === matchedBranch.id && Array.isArray(parsed.items)) {
+                pendingReorder = parsed;
+              }
+              window.sessionStorage.removeItem("canteenx_pending_reorder");
+            }
+          } catch {
+            // ignore storage errors
+          }
+
           setSelectedBranch(matchedBranch);
           setOrderType(
             matchedBranch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN"
           );
           setStep("menu");
+          if (pendingReorder) {
+            setCart(
+              pendingReorder.items.map((it) => ({
+                menuItem: it.menuItem,
+                quantity: it.quantity,
+              }))
+            );
+            setCartOpen(true);
+            const notes: string[] = [];
+            if (pendingReorder.unavailableItems.length > 0) {
+              notes.push(
+                `Unavailable items skipped: ${pendingReorder.unavailableItems.join(", ")}`
+              );
+            }
+            if (pendingReorder.priceChanges.length > 0) {
+              notes.push(
+                `Updated prices: ${pendingReorder.priceChanges
+                  .map((p) => `${p.name} (₹${p.oldPrice} → ₹${p.newPrice})`)
+                  .join(", ")}`
+              );
+            }
+            if (notes.length > 0) setReorderNotice(notes.join(" • "));
+          }
           window.history.replaceState(
-            { cxStep: "menu", branchId: matchedBranch.id } satisfies CxHistoryState,
+            {
+              cxStep: "menu",
+              branchId: matchedBranch.id,
+              cartOpen: Boolean(pendingReorder),
+            } satisfies CxHistoryState,
             "",
             buildStepUrl("menu", matchedBranch)
           );
           loadBranchMenuAndTables(matchedBranch);
-        } else if (!window.history.state?.cxStep) {
+        } else if (!restoredOrder && !window.history.state?.cxStep) {
           window.history.replaceState(
             {
               cxStep: "branches",
@@ -634,20 +705,6 @@ export function CanteenXApp() {
     setReviewOrderTarget(null);
   }
 
-  useEffect(() => {
-    if (!myOrdersOpen || !user) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      fetch("/api/orders?mine=true", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d && Array.isArray(d.orders)) setMyOrders(d.orders);
-        })
-        .catch(() => {});
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [myOrdersOpen, user]);
-
   async function handleLogout() {
     try {
       await fetch("/api/auth/logout", {
@@ -715,6 +772,51 @@ export function CanteenXApp() {
   const removeItem = useCallback((menuItemId: string) => {
     setCart((prev) => prev.filter((c) => c.menuItem.id !== menuItemId));
   }, []);
+
+  const handleReorder = useCallback(
+    async (payload: ReorderPayload) => {
+      setSelectedBranch(payload.branch);
+      setOrderType(
+        payload.branch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN"
+      );
+      setActiveCategory("All");
+      setSearchQuery("");
+      setVegOnly(false);
+      setSelectedTableId("");
+      setCart(
+        payload.items.map((it) => ({
+          menuItem: it.menuItem,
+          quantity: it.quantity,
+        }))
+      );
+      setMyOrdersOpen(false);
+      setConfirmedOrder(null);
+      setStep("menu");
+      setCartOpen(true);
+
+      const notes: string[] = [];
+      if (payload.unavailableItems.length > 0) {
+        notes.push(
+          `Unavailable items skipped: ${payload.unavailableItems.join(", ")}`
+        );
+      }
+      if (payload.priceChanges.length > 0) {
+        notes.push(
+          `Updated prices: ${payload.priceChanges
+            .map((p) => `${p.name} (₹${p.oldPrice} → ₹${p.newPrice})`)
+            .join(", ")}`
+        );
+      }
+      setReorderNotice(notes.length > 0 ? notes.join(" • ") : null);
+
+      replaceCxHistory(
+        { cxStep: "menu", branchId: payload.branch.id, cartOpen: true },
+        buildStepUrl("menu", payload.branch)
+      );
+      await loadBranchMenuAndTables(payload.branch);
+    },
+    [loadBranchMenuAndTables, replaceCxHistory]
+  );
 
   function handleReviewSubmitted(orderId: string, result: ReviewSubmitResponse) {
     setConfirmedOrder((prev) =>
@@ -1002,11 +1104,18 @@ export function CanteenXApp() {
           onReviewSubmitted={(res) =>
             handleReviewSubmitted(confirmedOrder.id, res)
           }
+          onOrderUpdated={(updated) => {
+            setConfirmedOrder(updated);
+            setMyOrders((prev) =>
+              prev.map((o) => (o.id === updated.id ? updated : o))
+            );
+          }}
         />
         <MyOrdersModal
           open={myOrdersOpen}
           onClose={handleCloseMyOrders}
           orders={myOrders}
+          onOrdersChange={setMyOrders}
           onSelectCoupon={(order) => {
             setConfirmedOrder(order);
             setMyOrdersOpen(false);
@@ -1028,6 +1137,7 @@ export function CanteenXApp() {
               couponOrderNumber: confirmedOrder.orderNumber,
             });
           }}
+          onReorder={handleReorder}
         />
         <OrderReviewModal
           open={Boolean(reviewOrderTarget)}
@@ -1073,6 +1183,21 @@ export function CanteenXApp() {
         <div className="mx-auto mt-4 max-w-7xl 2xl:max-w-[1440px] px-4 sm:px-6">
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 shadow-xs">
             Notice: {platformSettings.maintenanceMessage || "Campus ordering is temporarily paused by administration."}
+          </div>
+        </div>
+      )}
+
+      {reorderNotice && (
+        <div className="mx-auto mt-4 max-w-7xl 2xl:max-w-[1440px] px-4 sm:px-6">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-bold text-sky-900 shadow-xs">
+            <span>{reorderNotice}</span>
+            <button
+              type="button"
+              onClick={() => setReorderNotice(null)}
+              className="shrink-0 rounded-lg px-2 py-0.5 text-sky-700 hover:bg-sky-100 cursor-pointer"
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}
@@ -1343,6 +1468,7 @@ export function CanteenXApp() {
         open={myOrdersOpen}
         onClose={handleCloseMyOrders}
         orders={myOrders}
+        onOrdersChange={setMyOrders}
         onSelectCoupon={(order) => {
           setConfirmedOrder(order);
           setMyOrdersOpen(false);
@@ -1371,6 +1497,7 @@ export function CanteenXApp() {
             reviewOrderId: order.id,
           });
         }}
+        onReorder={handleReorder}
       />
 
       <OrderReviewModal
@@ -1393,120 +1520,5 @@ export function CanteenXApp() {
         <AppFooter compact />
       </div>
     </div>
-  );
-}
-
-function MyOrdersModal({
-  open,
-  onClose,
-  orders,
-  onSelectCoupon,
-  onRateOrder,
-}: {
-  open: boolean;
-  onClose: () => void;
-  orders: OrderDTO[];
-  onSelectCoupon: (order: OrderDTO) => void;
-  onRateOrder: (order: OrderDTO) => void;
-}) {
-  return (
-    <Modal open={open} onClose={onClose} title="My Campus Orders">
-      {orders.length === 0 ? (
-        <div className="py-8 text-center">
-          <Sparkles className="mx-auto h-8 w-8 text-[#F96D2F]" />
-          <p className="mt-2 text-sm font-bold text-[#141728]">
-            No orders placed yet
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Select a canteen branch to place your first pre-order!
-          </p>
-        </div>
-      ) : (
-        <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
-          {orders.map((order) => {
-            const branchReview = order.reviews?.find(
-              (r) => r.targetType === "BRANCH"
-            );
-            const hasAnyReview = (order.reviews?.length ?? 0) > 0;
-
-            return (
-              <div
-                key={order.id}
-                className="rounded-xl border border-slate-200 p-3.5 hover:border-[#F96D2F]/50 transition"
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-extrabold text-[#141728]">
-                      {order.orderNumber}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {order.branch?.name || "Canteen"} •{" "}
-                      {new Date(order.createdAt).toLocaleTimeString("en-IN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </p>
-                  </div>
-                  <Badge
-                    variant={
-                      order.status === "COMPLETED" || order.status === "READY"
-                        ? "success"
-                        : "orange"
-                    }
-                  >
-                    {order.status}
-                  </Badge>
-                </div>
-                <p className="mt-2 text-xs text-slate-600">
-                  {order.items
-                    .map((i) => `${i.menuItem?.name || "Item"} × ${i.quantity}`)
-                    .join(", ")}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                  <span className="text-sm font-extrabold text-[#F96D2F]">
-                    ₹{order.totalAmount}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {order.status !== "CANCELLED" && (
-                      <button
-                        type="button"
-                        onClick={() => onRateOrder(order)}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                          hasAnyReview
-                            ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                            : "bg-amber-50 text-amber-700 hover:bg-amber-100"
-                        }`}
-                      >
-                        <Star
-                          className={`h-3 w-3 ${
-                            hasAnyReview
-                              ? "fill-emerald-600 text-emerald-600"
-                              : "fill-amber-500 text-amber-500"
-                          }`}
-                        />
-                        <span>
-                          {branchReview
-                            ? `Rated ${branchReview.rating}★ • Edit`
-                            : hasAnyReview
-                            ? "Rated • Edit"
-                            : "Rate & Review"}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onSelectCoupon(order)}
-                      className="text-xs font-bold text-[#141728] hover:text-[#F96D2F] cursor-pointer"
-                    >
-                      Show QR Coupon →
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </Modal>
   );
 }

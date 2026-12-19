@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/db";
+import { ensureCampusBranchNames } from "@/lib/branchSync";
 import { computeBranchStatus } from "@/lib/istTime";
 
 export async function getBranches(branchId?: string) {
+  await ensureCampusBranchNames();
   const branches = await prisma.branch.findMany({
     where: branchId ? { id: branchId } : undefined,
     orderBy: [{ isOpen: "desc" }, { rating: "desc" }],

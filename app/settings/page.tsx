@@ -403,7 +403,7 @@ export default function SettingsPage() {
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Main Block Cafeteria"
+                placeholder="e.g. Cafetaria I"
               />
               <Input
                 label="Campus Location *"
@@ -451,7 +451,7 @@ export default function SettingsPage() {
                   <option value="school">Campus Cafeteria</option>
                   <option value="utensils">Dining Hall</option>
                   <option value="coffee">Cafe &amp; Snacks</option>
-                  <option value="hostel">Hostel Mess</option>
+                  <option value="hostel">Hostel Canteen</option>
                 </Select>
               </div>
             </Card>

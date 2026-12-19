@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { ensureCampusBranchNames } from "@/lib/branchSync";
 import { getServerSession, hashPassword } from "@/lib/auth";
 import { normalizeIdentifier } from "@/lib/utils";
 import {
@@ -37,6 +38,7 @@ function enrichBranch<
 
 export async function GET() {
   try {
+    await ensureCampusBranchNames();
     const session = await getServerSession();
 
     if (session?.role === "CANTEEN_MANAGER" || session?.role === "CAFETERIA_STAFF") {
@@ -222,10 +224,22 @@ export async function POST(req: NextRequest) {
           image: body?.image
             ? String(body.image).trim()
             : "/images/canteens/main-cafeteria.jpg",
+          contactPhone: body?.contactPhone
+            ? String(body.contactPhone).trim()
+            : null,
+          prepTimeLabel:
+            typeof body?.prepTimeLabel === "string" && body.prepTimeLabel.trim()
+              ? body.prepTimeLabel.trim()
+              : "10-15 mins",
           openTime,
           closeTime,
           openHours,
           gstPercent: defaultGst,
+          packagingCharge:
+            body?.packagingCharge !== undefined &&
+            Number.isFinite(Number(body.packagingCharge))
+              ? Math.min(500, Math.max(0, Number(body.packagingCharge)))
+              : 0,
           themeColor: String(body?.themeColor || "peach"),
           iconKey: String(body?.iconKey || "school"),
           isOpen: body?.isOpen ?? true,
@@ -294,6 +308,209 @@ export async function POST(req: NextRequest) {
   }
 }
 
+type ExistingBranchFields = {
+  id: string;
+  name: string;
+  location: string;
+  openTime: string;
+  closeTime: string;
+  openHours: string;
+  acceptDineIn: boolean;
+  acceptTakeaway: boolean;
+  allowUpiPayment: boolean;
+  allowCashPayment: boolean;
+  merchantUpiId: string | null;
+  merchantPayeeName: string | null;
+  gstPercent: number;
+  packagingCharge: number;
+};
+
+function buildValidatedBranchUpdate(
+  body: Record<string, unknown>,
+  existing: ExistingBranchFields
+): { error?: string; data?: Record<string, unknown>; nextName: string } {
+  const nextOpenTime =
+    typeof body.openTime === "string" && body.openTime.trim()
+      ? body.openTime.trim()
+      : existing.openTime;
+  const nextCloseTime =
+    typeof body.closeTime === "string" && body.closeTime.trim()
+      ? body.closeTime.trim()
+      : existing.closeTime;
+
+  if (!isValidHHmm(nextOpenTime) || !isValidHHmm(nextCloseTime)) {
+    return {
+      error: "Opening and closing times must be in HH:mm format (IST).",
+      nextName: existing.name,
+    };
+  }
+  if (nextOpenTime === nextCloseTime) {
+    return {
+      error: "Opening time and closing time cannot be the same.",
+      nextName: existing.name,
+    };
+  }
+
+  const nextName =
+    typeof body.name === "string" ? body.name.trim() : existing.name;
+  const nextLocation =
+    typeof body.location === "string" ? body.location.trim() : existing.location;
+
+  if (!nextName || !nextLocation) {
+    return {
+      error: "Canteen name and campus location cannot be empty.",
+      nextName: existing.name,
+    };
+  }
+
+  const nextAcceptDineIn =
+    typeof body.acceptDineIn === "boolean"
+      ? body.acceptDineIn
+      : existing.acceptDineIn;
+  const nextAcceptTakeaway =
+    typeof body.acceptTakeaway === "boolean"
+      ? body.acceptTakeaway
+      : existing.acceptTakeaway;
+
+  if (!nextAcceptDineIn && !nextAcceptTakeaway) {
+    return {
+      error:
+        "At least one ordering option (Dine-In or Counter Pickup) must be enabled.",
+      nextName: existing.name,
+    };
+  }
+
+  const nextGstPercent =
+    body.gstPercent !== undefined ? Number(body.gstPercent) : existing.gstPercent;
+  if (!Number.isFinite(nextGstPercent) || nextGstPercent < 0 || nextGstPercent > 28) {
+    return {
+      error: "GST percentage must be between 0% and 28%.",
+      nextName: existing.name,
+    };
+  }
+
+  const nextPackagingCharge =
+    body.packagingCharge !== undefined
+      ? Number(body.packagingCharge)
+      : existing.packagingCharge;
+  if (
+    !Number.isFinite(nextPackagingCharge) ||
+    nextPackagingCharge < 0 ||
+    nextPackagingCharge > 500
+  ) {
+    return {
+      error: "Packaging charge must be between ₹0 and ₹500.",
+      nextName: existing.name,
+    };
+  }
+
+  const nextAllowUpiPayment =
+    typeof body.allowUpiPayment === "boolean"
+      ? body.allowUpiPayment
+      : existing.allowUpiPayment;
+  const nextAllowCashPayment =
+    typeof body.allowCashPayment === "boolean"
+      ? body.allowCashPayment
+      : existing.allowCashPayment;
+  if (!nextAllowUpiPayment && !nextAllowCashPayment) {
+    return {
+      error:
+        "At least one payment mode (UPI or Cash on Counter) must stay enabled.",
+      nextName: existing.name,
+    };
+  }
+
+  const rawMerchantUpiId =
+    body.merchantUpiId !== undefined
+      ? String(body.merchantUpiId || "").trim()
+      : existing.merchantUpiId || "";
+  if (rawMerchantUpiId && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(rawMerchantUpiId)) {
+    return {
+      error:
+        "Canteen UPI ID must follow the format name@bank (e.g. boyshostel@okicici).",
+      nextName: existing.name,
+    };
+  }
+
+  const nextMerchantPayeeName =
+    body.merchantPayeeName !== undefined
+      ? String(body.merchantPayeeName || "").trim()
+      : existing.merchantPayeeName || "";
+  if (nextMerchantPayeeName.length > 40) {
+    return {
+      error: "Merchant Payee Name must be 40 characters or fewer.",
+      nextName: existing.name,
+    };
+  }
+
+  const rawContactPhone =
+    body.contactPhone !== undefined
+      ? String(body.contactPhone || "").trim()
+      : undefined;
+  if (rawContactPhone) {
+    const phoneCheck = normalizeIdentifier(rawContactPhone, "phone");
+    if (!phoneCheck.valid) {
+      return {
+        error: `Counter Contact Phone: ${phoneCheck.error}`,
+        nextName: existing.name,
+      };
+    }
+  }
+
+  const shouldUpdateHours =
+    typeof body.openTime === "string" || typeof body.closeTime === "string";
+
+  const data: Record<string, unknown> = {
+    name: nextName,
+    location: nextLocation,
+    ...(body.description !== undefined
+      ? {
+          description: body.description ? String(body.description).trim() : null,
+        }
+      : {}),
+    ...(body.image !== undefined
+      ? {
+          image:
+            typeof body.image === "string" && body.image.trim()
+              ? body.image.trim()
+              : null,
+        }
+      : {}),
+    ...(rawContactPhone !== undefined
+      ? { contactPhone: rawContactPhone || null }
+      : {}),
+    ...(typeof body.prepTimeLabel === "string" && body.prepTimeLabel.trim()
+      ? { prepTimeLabel: body.prepTimeLabel.trim() }
+      : {}),
+    ...(typeof body.themeColor === "string" && body.themeColor.trim()
+      ? { themeColor: body.themeColor.trim() }
+      : {}),
+    ...(typeof body.iconKey === "string" && body.iconKey.trim()
+      ? { iconKey: body.iconKey.trim() }
+      : {}),
+    acceptDineIn: nextAcceptDineIn,
+    acceptTakeaway: nextAcceptTakeaway,
+    allowUpiPayment: nextAllowUpiPayment,
+    allowCashPayment: nextAllowCashPayment,
+    merchantUpiId: rawMerchantUpiId || null,
+    merchantPayeeName: nextMerchantPayeeName || null,
+    gstPercent: nextGstPercent,
+    packagingCharge: nextPackagingCharge,
+    ...(shouldUpdateHours
+      ? {
+          openTime: nextOpenTime,
+          closeTime: nextCloseTime,
+          openHours: formatOpenHoursRange(nextOpenTime, nextCloseTime),
+        }
+      : typeof body.openHours === "string" && body.openHours.trim()
+      ? { openHours: body.openHours.trim() }
+      : {}),
+    ...(typeof body.isOpen === "boolean" ? { isOpen: body.isOpen } : {}),
+  };
+
+  return { data, nextName };
+}
+
 export async function PATCH(req: NextRequest) {
   try {
     const session = await getServerSession();
@@ -304,7 +521,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
+    const body = (await req.json()) as Record<string, unknown>;
 
     if (session.role === "CANTEEN_MANAGER") {
       if (!session.branchId) {
@@ -337,126 +554,12 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Canteen branch not found." }, { status: 404 });
       }
 
-      const nextOpenTime =
-        typeof body.openTime === "string" && body.openTime.trim()
-          ? body.openTime.trim()
-          : existing.openTime;
-      const nextCloseTime =
-        typeof body.closeTime === "string" && body.closeTime.trim()
-          ? body.closeTime.trim()
-          : existing.closeTime;
-
-      if (!isValidHHmm(nextOpenTime) || !isValidHHmm(nextCloseTime)) {
+      const validated = buildValidatedBranchUpdate(body, existing);
+      if (validated.error || !validated.data) {
         return NextResponse.json(
-          { error: "Opening and closing times must be in HH:mm format (IST)." },
+          { error: validated.error || "Invalid canteen update payload." },
           { status: 400 }
         );
-      }
-      if (nextOpenTime === nextCloseTime) {
-        return NextResponse.json(
-          { error: "Opening time and closing time cannot be the same." },
-          { status: 400 }
-        );
-      }
-
-      const nextName =
-        typeof body.name === "string" ? body.name.trim() : existing.name;
-      const nextLocation =
-        typeof body.location === "string"
-          ? body.location.trim()
-          : existing.location;
-
-      if (!nextName || !nextLocation) {
-        return NextResponse.json(
-          { error: "Canteen name and campus location cannot be empty." },
-          { status: 400 }
-        );
-      }
-
-      const nextAcceptDineIn =
-        typeof body.acceptDineIn === "boolean"
-          ? body.acceptDineIn
-          : existing.acceptDineIn;
-      const nextAcceptTakeaway =
-        typeof body.acceptTakeaway === "boolean"
-          ? body.acceptTakeaway
-          : existing.acceptTakeaway;
-
-      if (!nextAcceptDineIn && !nextAcceptTakeaway) {
-        return NextResponse.json(
-          { error: "At least one ordering option (Dine-In or Counter Pickup) must be enabled." },
-          { status: 400 }
-        );
-      }
-
-      const nextGstPercent =
-        body.gstPercent !== undefined ? Number(body.gstPercent) : existing.gstPercent;
-      if (!Number.isFinite(nextGstPercent) || nextGstPercent < 0 || nextGstPercent > 28) {
-        return NextResponse.json(
-          { error: "GST percentage must be between 0% and 28%." },
-          { status: 400 }
-        );
-      }
-
-      const nextPackagingCharge =
-        body.packagingCharge !== undefined
-          ? Number(body.packagingCharge)
-          : existing.packagingCharge;
-      if (!Number.isFinite(nextPackagingCharge) || nextPackagingCharge < 0 || nextPackagingCharge > 500) {
-        return NextResponse.json(
-          { error: "Packaging charge must be between ₹0 and ₹500." },
-          { status: 400 }
-        );
-      }
-
-      const nextAllowUpiPayment =
-        typeof body.allowUpiPayment === "boolean"
-          ? body.allowUpiPayment
-          : existing.allowUpiPayment;
-      const nextAllowCashPayment =
-        typeof body.allowCashPayment === "boolean"
-          ? body.allowCashPayment
-          : existing.allowCashPayment;
-      if (!nextAllowUpiPayment && !nextAllowCashPayment) {
-        return NextResponse.json(
-          { error: "At least one payment mode (UPI or Cash on Counter) must stay enabled." },
-          { status: 400 }
-        );
-      }
-
-      const rawMerchantUpiId =
-        body.merchantUpiId !== undefined
-          ? String(body.merchantUpiId || "").trim()
-          : existing.merchantUpiId || "";
-      if (rawMerchantUpiId && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(rawMerchantUpiId)) {
-        return NextResponse.json(
-          { error: "Canteen UPI ID must follow the format name@bank (e.g. boyshostel@okicici)." },
-          { status: 400 }
-        );
-      }
-      const nextMerchantPayeeName =
-        body.merchantPayeeName !== undefined
-          ? String(body.merchantPayeeName || "").trim()
-          : existing.merchantPayeeName || "";
-      if (nextMerchantPayeeName.length > 40) {
-        return NextResponse.json(
-          { error: "Merchant Payee Name must be 40 characters or fewer." },
-          { status: 400 }
-        );
-      }
-
-      const rawContactPhone =
-        body.contactPhone !== undefined
-          ? String(body.contactPhone || "").trim()
-          : undefined;
-      if (rawContactPhone) {
-        const phoneCheck = normalizeIdentifier(rawContactPhone, "phone");
-        if (!phoneCheck.valid) {
-          return NextResponse.json(
-            { error: `Counter Contact Phone: ${phoneCheck.error}` },
-            { status: 400 }
-          );
-        }
       }
 
       const cafeteriaEmailRaw =
@@ -485,51 +588,7 @@ export async function PATCH(req: NextRequest) {
       const updated = await prisma.$transaction(async (tx) => {
         const updatedBranch = await tx.branch.update({
           where: { id: session.branchId! },
-          data: {
-            name: nextName,
-            location: nextLocation,
-            ...(body.description !== undefined
-              ? {
-                  description: body.description
-                    ? String(body.description).trim()
-                    : null,
-                }
-              : {}),
-            ...(body.image !== undefined
-              ? {
-                  image:
-                    typeof body.image === "string" && body.image.trim()
-                      ? body.image.trim()
-                      : null,
-                }
-              : {}),
-            ...(rawContactPhone !== undefined
-              ? {
-                  contactPhone: rawContactPhone || null,
-                }
-              : {}),
-            ...(typeof body.prepTimeLabel === "string" && body.prepTimeLabel.trim()
-              ? { prepTimeLabel: body.prepTimeLabel.trim() }
-              : {}),
-            ...(typeof body.themeColor === "string" && body.themeColor.trim()
-              ? { themeColor: body.themeColor.trim() }
-              : {}),
-            ...(typeof body.iconKey === "string" && body.iconKey.trim()
-              ? { iconKey: body.iconKey.trim() }
-              : {}),
-            acceptDineIn: nextAcceptDineIn,
-            acceptTakeaway: nextAcceptTakeaway,
-            allowUpiPayment: nextAllowUpiPayment,
-            allowCashPayment: nextAllowCashPayment,
-            merchantUpiId: rawMerchantUpiId || null,
-            merchantPayeeName: nextMerchantPayeeName || null,
-            gstPercent: nextGstPercent,
-            packagingCharge: nextPackagingCharge,
-            openTime: nextOpenTime,
-            closeTime: nextCloseTime,
-            openHours: formatOpenHoursRange(nextOpenTime, nextCloseTime),
-            ...(typeof body.isOpen === "boolean" ? { isOpen: body.isOpen } : {}),
-          },
+          data: validated.data!,
           include: {
             _count: {
               select: {
@@ -590,13 +649,13 @@ export async function PATCH(req: NextRequest) {
           }
         }
 
-        if (nextName !== existing.name) {
+        if (validated.nextName !== existing.name) {
           await tx.customer.updateMany({
             where: {
               branchId: session.branchId!,
               accountType: { in: ["CANTEEN_MANAGER", "CAFETERIA_STAFF"] },
             },
-            data: { department: nextName },
+            data: { department: validated.nextName },
           });
         }
 
@@ -660,18 +719,10 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Canteen branch not found." }, { status: 404 });
     }
 
-    const nextOpenTime =
-      typeof body.openTime === "string" && body.openTime.trim()
-        ? body.openTime.trim()
-        : existingBranch.openTime;
-    const nextCloseTime =
-      typeof body.closeTime === "string" && body.closeTime.trim()
-        ? body.closeTime.trim()
-        : existingBranch.closeTime;
-
-    if (!isValidHHmm(nextOpenTime) || !isValidHHmm(nextCloseTime)) {
+    const validated = buildValidatedBranchUpdate(body, existingBranch);
+    if (validated.error || !validated.data) {
       return NextResponse.json(
-        { error: "Opening and closing times must be in HH:mm format (IST)." },
+        { error: validated.error || "Invalid canteen update payload." },
         { status: 400 }
       );
     }
@@ -711,25 +762,9 @@ export async function PATCH(req: NextRequest) {
     }
 
     const branch = await prisma.$transaction(async (tx) => {
-      const shouldUpdateHours =
-        typeof body.openTime === "string" || typeof body.closeTime === "string";
-
       const updatedBranch = await tx.branch.update({
         where: { id: branchId },
-        data: {
-          ...(typeof body.isOpen === "boolean" ? { isOpen: body.isOpen } : {}),
-          ...(body.name ? { name: String(body.name).trim() } : {}),
-          ...(body.location ? { location: String(body.location).trim() } : {}),
-          ...(shouldUpdateHours
-            ? {
-                openTime: nextOpenTime,
-                closeTime: nextCloseTime,
-                openHours: formatOpenHoursRange(nextOpenTime, nextCloseTime),
-              }
-            : body.openHours
-            ? { openHours: String(body.openHours).trim() }
-            : {}),
-        },
+        data: validated.data!,
       });
 
       const currentManager = existingBranch.managers[0];
@@ -766,6 +801,16 @@ export async function PATCH(req: NextRequest) {
             walletBalance: 0,
             loyaltyPoints: 0,
           },
+        });
+      }
+
+      if (validated.nextName !== existingBranch.name) {
+        await tx.customer.updateMany({
+          where: {
+            branchId: updatedBranch.id,
+            accountType: { in: ["CANTEEN_MANAGER", "CAFETERIA_STAFF"] },
+          },
+          data: { department: updatedBranch.name },
         });
       }
 

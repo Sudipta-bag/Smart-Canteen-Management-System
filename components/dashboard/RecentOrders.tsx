@@ -1,6 +1,7 @@
 import React from "react";
 import { Card } from "@/components/ui/Card";
 import { OrderStatus } from "@/components/orders/OrderStatus";
+import { formatOrderDateTime } from "@/lib/istTime";
 import { OrderDTO } from "@/types/order";
 
 export function RecentOrders({
@@ -41,6 +42,10 @@ export function RecentOrders({
                   <span className="text-xs text-slate-400">•</span>
                   <span className="truncate text-xs font-medium text-slate-600">
                     {order.customer?.name || "Walk-in"}
+                  </span>
+                  <span className="text-xs text-slate-300">•</span>
+                  <span className="text-[11px] text-slate-400">
+                    {formatOrderDateTime(order.createdAt)}
                   </span>
                 </div>
                 <p className="mt-0.5 truncate text-xs text-slate-500">

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { OrderDTO, OrderStatus as OrderStatusType } from "@/types/order";
+import { formatOrderDateTime } from "@/lib/istTime";
 import { OrderStatus } from "./OrderStatus";
 
 interface OrderCardProps {
@@ -32,6 +33,9 @@ export function OrderCard({
         <div>
           <p className="font-mono text-sm font-extrabold text-[#141728]">
             {order.orderNumber}
+          </p>
+          <p className="text-[11px] font-medium text-slate-400">
+            {formatOrderDateTime(order.createdAt)} IST
           </p>
           <p className="text-xs text-slate-500">
             {order.branch?.name || "Main Canteen"} •{" "}

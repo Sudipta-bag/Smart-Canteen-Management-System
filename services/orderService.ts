@@ -46,7 +46,16 @@ export interface InitiateUpiPaymentInput {
 const UPI_ID_REGEX = /^[\w.-]{2,}@[a-zA-Z]{2,}$/;
 
 export const ORDER_DETAIL_INCLUDE = {
-  branch: { select: { id: true, name: true, location: true } },
+  branch: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      location: true,
+      prepTimeLabel: true,
+      isOpen: true,
+    },
+  },
   table: { select: { id: true, tableNumber: true, label: true } },
   customer: {
     select: {
@@ -76,6 +85,9 @@ export const ORDER_DETAIL_INCLUDE = {
           category: true,
           isVeg: true,
           iconKey: true,
+          image: true,
+          price: true,
+          isAvailable: true,
         },
       },
     },
@@ -466,20 +478,118 @@ export async function cancelPaymentTransaction(
   });
 }
 
+export type OrderStatusGroup = "ALL" | "ACTIVE" | "COMPLETED" | "CANCELLED";
+
+function buildOrderWhereClause(filters?: {
+  customerId?: string;
+  branchId?: string;
+  status?: OrderStatus;
+  statusGroup?: OrderStatusGroup;
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}) {
+  const statusFilter: Record<string, unknown> | undefined = filters?.status
+    ? { status: filters.status }
+    : filters?.statusGroup === "ACTIVE"
+    ? { status: { in: ["PENDING", "PREPARING", "READY", "SERVED"] as OrderStatus[] } }
+    : filters?.statusGroup === "COMPLETED"
+    ? { status: "COMPLETED" as OrderStatus }
+    : filters?.statusGroup === "CANCELLED"
+    ? { status: "CANCELLED" as OrderStatus }
+    : undefined;
+
+  const createdAtFilter: { gte?: Date; lte?: Date } = {};
+  if (filters?.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateFrom)) {
+    createdAtFilter.gte = new Date(`${filters.dateFrom}T00:00:00+05:30`);
+  }
+  if (filters?.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(filters.dateTo)) {
+    createdAtFilter.lte = new Date(`${filters.dateTo}T23:59:59.999+05:30`);
+  }
+
+  return {
+    ...(filters?.customerId ? { customerId: filters.customerId } : {}),
+    ...(filters?.branchId ? { branchId: filters.branchId } : {}),
+    ...(statusFilter ?? {}),
+    ...(Object.keys(createdAtFilter).length > 0 ? { createdAt: createdAtFilter } : {}),
+  };
+}
+
 export async function getOrders(filters?: {
   customerId?: string;
   branchId?: string;
   status?: OrderStatus;
+  statusGroup?: OrderStatusGroup;
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
 }) {
-  return prisma.order.findMany({
-    where: {
-      ...(filters?.customerId ? { customerId: filters.customerId } : {}),
-      ...(filters?.branchId ? { branchId: filters.branchId } : {}),
-      ...(filters?.status ? { status: filters.status } : {}),
-    },
+  const q = filters?.search?.trim().toLowerCase() || "";
+  const limit = Math.min(Math.max(filters?.limit ?? 250, 1), 1000);
+  const rows = await prisma.order.findMany({
+    where: buildOrderWhereClause(filters),
     orderBy: { createdAt: "desc" },
-    take: Math.min(Math.max(filters?.limit ?? 250, 1), 1000),
+    take: q ? Math.max(limit, 500) : limit,
+    include: ORDER_DETAIL_INCLUDE,
+  });
+
+  if (!q) return rows;
+
+  return rows
+    .filter((order) => {
+      if (order.orderNumber.toLowerCase().includes(q)) return true;
+      if ((order.couponToken || "").toLowerCase().includes(q)) return true;
+      if ((order.branch?.name || "").toLowerCase().includes(q)) return true;
+      if ((order.customer?.name || "").toLowerCase().includes(q)) return true;
+      return order.items.some((it) =>
+        (it.menuItem?.name || "").toLowerCase().includes(q)
+      );
+    })
+    .slice(0, limit);
+}
+
+export async function getOrderSummary(filters?: {
+  customerId?: string;
+  branchId?: string;
+}) {
+  const baseWhere = {
+    ...(filters?.customerId ? { customerId: filters.customerId } : {}),
+    ...(filters?.branchId ? { branchId: filters.branchId } : {}),
+  };
+  const rows = await prisma.order.findMany({
+    where: baseWhere,
+    select: { status: true, totalAmount: true },
+  });
+  let active = 0;
+  let completed = 0;
+  let cancelled = 0;
+  let totalSpent = 0;
+  for (const row of rows) {
+    if (row.status === "CANCELLED") {
+      cancelled += 1;
+    } else if (row.status === "COMPLETED") {
+      completed += 1;
+      totalSpent += row.totalAmount;
+    } else {
+      active += 1;
+      totalSpent += row.totalAmount;
+    }
+  }
+  return {
+    total: rows.length,
+    active,
+    completed,
+    cancelled,
+    totalSpent: Math.round(totalSpent),
+  };
+}
+
+export async function getOrderDetails(idOrOrderNumber: string) {
+  return prisma.order.findFirst({
+    where: {
+      OR: [{ id: idOrOrderNumber }, { orderNumber: idOrOrderNumber }],
+    },
     include: ORDER_DETAIL_INCLUDE,
   });
 }
@@ -702,4 +812,210 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
 
       return updated;
   });
+}
+
+export async function cancelCustomerOrder(
+  idOrOrderNumber: string,
+  customerId: string,
+  reason?: string
+) {
+  return runWriteTransaction(async (tx) => {
+    const existing = await tx.order.findFirst({
+      where: {
+        OR: [{ id: idOrOrderNumber }, { orderNumber: idOrOrderNumber }],
+      },
+      select: {
+        id: true,
+        customerId: true,
+        status: true,
+        paymentStatus: true,
+        tableId: true,
+        notes: true,
+      },
+    });
+
+    if (!existing) {
+      throw new Error("Order not found.");
+    }
+    if (existing.customerId !== customerId) {
+      throw new Error("You can only cancel your own orders.");
+    }
+    if (existing.status === "CANCELLED") {
+      throw new Error("This order is already cancelled.");
+    }
+    if (
+      existing.status === "READY" ||
+      existing.status === "SERVED" ||
+      existing.status === "COMPLETED"
+    ) {
+      throw new Error(
+        `Order cannot be cancelled once it is ${existing.status.toLowerCase()}.`
+      );
+    }
+
+    const nextPaymentStatus =
+      existing.paymentStatus === "PAID" ? "REFUNDED" : existing.paymentStatus;
+    const cancelNote = reason?.trim()
+      ? `[Cancelled by customer: ${reason.trim()}]`
+      : "[Cancelled by customer]";
+    const nextNotes = [existing.notes?.trim(), cancelNote]
+      .filter(Boolean)
+      .join(" ");
+
+    const updated = await tx.order.update({
+      where: { id: existing.id },
+      data: {
+        status: "CANCELLED",
+        notes: nextNotes,
+        ...(nextPaymentStatus !== existing.paymentStatus
+          ? { paymentStatus: nextPaymentStatus }
+          : {}),
+      },
+      include: ORDER_DETAIL_INCLUDE,
+    });
+
+    if (existing.paymentStatus === "PAID") {
+      await tx.paymentTransaction.updateMany({
+        where: { orderId: existing.id },
+        data: { status: "REFUNDED" },
+      });
+    }
+
+    if (updated.tableId) {
+      const otherActive = await tx.order.count({
+        where: {
+          tableId: updated.tableId,
+          id: { not: existing.id },
+          status: { in: ["PENDING", "PREPARING", "READY", "SERVED"] },
+        },
+      });
+      if (otherActive === 0) {
+        await tx.table.update({
+          where: { id: updated.tableId },
+          data: { status: "AVAILABLE" },
+        });
+      }
+    }
+
+    return updated;
+  });
+}
+
+export async function prepareReorderFromOrder(
+  idOrOrderNumber: string,
+  customerId: string,
+  allowAnyOwner = false
+) {
+  const order = await prisma.order.findFirst({
+    where: {
+      OR: [{ id: idOrOrderNumber }, { orderNumber: idOrOrderNumber }],
+    },
+    include: {
+      branch: true,
+      items: {
+        include: {
+          menuItem: true,
+        },
+      },
+    },
+  });
+
+  if (!order) {
+    throw new Error("Order not found.");
+  }
+  if (!allowAnyOwner && order.customerId !== customerId) {
+    throw new Error("You can only reorder from your own order history.");
+  }
+  if (!order.branch) {
+    throw new Error("The canteen branch for this order is no longer available.");
+  }
+
+  const branchStatus = computeBranchStatus(order.branch);
+  if (!branchStatus.isOpen) {
+    throw new Error(
+      `${order.branch.name} is currently closed (${branchStatus.openHours} IST).`
+    );
+  }
+
+  const menuIds = order.items.map((it) => it.menuItemId);
+  const liveMenus = await prisma.menuItem.findMany({
+    where: { id: { in: menuIds } },
+  });
+  const liveMap = new Map(liveMenus.map((m) => [m.id, m]));
+
+  const availableItems: Array<{
+    menuItem: {
+      id: string;
+      name: string;
+      description: string | null;
+      category: string;
+      price: number;
+      image: string | null;
+      iconKey: string;
+      isAvailable: boolean;
+      isVeg: boolean;
+      prepTimeMins: number;
+      rating: number;
+      branchId: string | null;
+    };
+    quantity: number;
+    previousUnitPrice: number;
+  }> = [];
+  const unavailableItems: string[] = [];
+  const priceChanges: Array<{ name: string; oldPrice: number; newPrice: number }> = [];
+
+  for (const item of order.items) {
+    const live = liveMap.get(item.menuItemId);
+    if (!live || live.isArchived || !live.isAvailable) {
+      unavailableItems.push(item.menuItem?.name || "Unavailable dish");
+      continue;
+    }
+    if (live.price !== item.unitPrice) {
+      priceChanges.push({
+        name: live.name,
+        oldPrice: item.unitPrice,
+        newPrice: live.price,
+      });
+    }
+    availableItems.push({
+      menuItem: {
+        id: live.id,
+        name: live.name,
+        description: live.description,
+        category: live.category,
+        price: live.price,
+        image: live.image,
+        iconKey: live.iconKey,
+        isAvailable: live.isAvailable,
+        isVeg: live.isVeg,
+        prepTimeMins: live.prepTimeMins,
+        rating: live.rating,
+        branchId: live.branchId,
+      },
+      quantity: Math.max(1, item.quantity),
+      previousUnitPrice: item.unitPrice,
+    });
+  }
+
+  if (availableItems.length === 0) {
+    throw new Error(
+      `None of the items from ${order.orderNumber} are currently available at ${order.branch.name}.`
+    );
+  }
+
+  return {
+    branch: {
+      ...order.branch,
+      isOpen: branchStatus.isOpen,
+      openHours: branchStatus.openHours,
+      manualIsOpen: branchStatus.manualIsOpen,
+      isWithinSchedule: branchStatus.isWithinSchedule,
+      autoClosedByTime: branchStatus.autoClosedByTime,
+      istNowHHmm: branchStatus.istNowHHmm,
+      istNowFormatted: branchStatus.istNowFormatted,
+    },
+    items: availableItems,
+    unavailableItems,
+    priceChanges,
+  };
 }

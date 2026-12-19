@@ -1,11 +1,20 @@
 "use client";
 
-import React from "react";
-import { ArrowLeft, CheckCircle2, ClipboardList, ShoppingBag } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  ClipboardList,
+  RefreshCw,
+  ShoppingBag,
+} from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { formatOrderDateTime } from "@/lib/istTime";
 import { OrderDTO } from "@/types/order";
 import { QrMatrix } from "./QrMatrix";
 import { OrderReviewPanel, ReviewSubmitResponse } from "./OrderReviewPanel";
+import { OrderTrackerBar } from "./OrderTrackerBar";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface CouponViewProps {
@@ -14,33 +23,92 @@ interface CouponViewProps {
   onViewOrders: () => void;
   onOrderMore: () => void;
   onReviewSubmitted?: (result: ReviewSubmitResponse) => void;
+  onOrderUpdated?: (order: OrderDTO) => void;
 }
 
 export function CouponView({
-  order,
+  order: initialOrder,
   onBack,
   onViewOrders,
   onOrderMore,
   onReviewSubmitted,
+  onOrderUpdated,
 }: CouponViewProps) {
+  const [order, setOrder] = useState<OrderDTO>(initialOrder);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    setOrder(initialOrder);
+  }, [initialOrder]);
+
+  useEffect(() => {
+    const isActive =
+      order.status === "PENDING" ||
+      order.status === "PREPARING" ||
+      order.status === "READY" ||
+      order.status === "SERVED";
+    if (!isActive) return;
+
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(order.id)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.order) {
+          setOrder(data.order);
+          onOrderUpdated?.(data.order);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 8000);
+
+    return () => clearInterval(timer);
+  }, [order.id, order.status, onOrderUpdated]);
+
+  async function handleRefreshStatus() {
+    setRefreshing(true);
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.order) {
+          setOrder(data.order);
+          onOrderUpdated?.(data.order);
+        }
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const shortNumber = order.orderNumber.replace("ORD-", "#");
   const itemsSummary = order.items
     .map((item) => `${item.menuItem?.name || "Item"} × ${item.quantity}`)
     .join(", ");
 
-  const formattedDate = new Date(order.createdAt).toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const formattedDate = `${formatOrderDateTime(order.createdAt)} IST`;
+
+  const statusHeadline =
+    order.status === "READY"
+      ? "Ready for Pickup!"
+      : order.status === "SERVED" || order.status === "COMPLETED"
+      ? "Order Completed!"
+      : order.status === "CANCELLED"
+      ? "Order Cancelled"
+      : "Order Confirmed!";
 
   return (
     <div className="min-h-dvh bg-[#131629] px-3 sm:px-4 py-6 sm:py-12 pb-[max(2rem,env(safe-area-inset-bottom))]">
       <div className="mx-auto max-w-md">
         {onBack && (
-          <div className="mb-4">
+          <div className="mb-4 flex items-center justify-between">
             <button
               type="button"
               onClick={onBack}
@@ -49,14 +117,40 @@ export function CouponView({
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Back</span>
             </button>
+            <button
+              type="button"
+              onClick={handleRefreshStatus}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin text-[#FF8749]" : ""}`}
+              />
+              <span>Live Status</span>
+            </button>
           </div>
         )}
-        <div className="mb-6 text-center text-white">
+        <div className="mb-5 text-center text-white">
           <h1 className="text-2xl sm:text-3xl font-extrabold">
-            Order Confirmed!
+            {statusHeadline}
           </h1>
           <p className="mt-1.5 text-xs sm:text-sm text-slate-400">
-            Show this coupon at the counter to collect your food
+            {order.status === "CANCELLED"
+              ? "This order has been cancelled."
+              : "Show this coupon at the counter to collect your food"}
+          </p>
+        </div>
+
+        {/* Live Swiggy/Zomato-style order progress bar */}
+        <div className="mb-5 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+          <OrderTrackerBar
+            status={order.status}
+            orderType={order.orderType}
+            paymentStatus={order.paymentStatus}
+            dark
+          />
+          <p className="mt-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-300">
+            <Calendar className="h-3.5 w-3.5 text-[#FF8749]" />
+            <span>Placed on {formattedDate}</span>
           </p>
         </div>
 

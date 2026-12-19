@@ -5,15 +5,32 @@ import { ImageUploadError, saveUploadedImage } from "@/lib/imageUpload";
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession();
-    if (!session || session.role !== "CANTEEN_MANAGER" || !session.branchId) {
+    if (
+      !session ||
+      (session.role !== "ADMIN" && session.role !== "CANTEEN_MANAGER")
+    ) {
       return NextResponse.json(
-        { error: "Only Canteen Managers can upload a photo for their own canteen." },
+        { error: "Only Admins or Canteen Managers can upload canteen photos." },
         { status: 403 }
       );
     }
 
     const formData = await req.formData();
     const file = formData.get("file");
+    const requestedBranchId = formData.get("branchId");
+    const targetBranchId =
+      session.role === "ADMIN"
+        ? typeof requestedBranchId === "string" && requestedBranchId.trim()
+          ? requestedBranchId.trim()
+          : null
+        : session.branchId;
+
+    if (!targetBranchId) {
+      return NextResponse.json(
+        { error: "Branch ID is required to upload a canteen photo." },
+        { status: 400 }
+      );
+    }
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -24,7 +41,7 @@ export async function POST(req: NextRequest) {
 
     const result = await saveUploadedImage({
       folder: "branches",
-      branchId: session.branchId,
+      branchId: targetBranchId,
       file,
     });
 

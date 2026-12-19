@@ -23,6 +23,9 @@ export interface OrderItemDTO {
     category: string;
     isVeg: boolean;
     iconKey?: string;
+    image?: string | null;
+    price?: number;
+    isAvailable?: boolean;
   };
 }
 
@@ -52,6 +55,7 @@ export interface OrderDTO {
   totalAmount: number;
   notes?: string | null;
   createdAt: string;
+  updatedAt?: string;
   paymentTransaction?: {
     gatewayOrderId: string;
     transactionRef?: string | null;
@@ -63,7 +67,10 @@ export interface OrderDTO {
   branch?: {
     id: string;
     name: string;
+    slug?: string;
     location: string;
+    prepTimeLabel?: string;
+    isOpen?: boolean;
   } | null;
   table?: {
     id: string;
@@ -79,4 +86,12 @@ export interface OrderDTO {
   } | null;
   items: OrderItemDTO[];
   reviews?: OrderReviewDTO[];
+}
+
+export interface OrderSummaryDTO {
+  total: number;
+  active: number;
+  completed: number;
+  cancelled: number;
+  totalSpent: number;
 }

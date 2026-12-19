@@ -5,6 +5,8 @@ import {
   createOrder,
   getOrderById,
   getOrders,
+  getOrderSummary,
+  OrderStatusGroup,
   updateOrderStatus,
 } from "@/services/orderService";
 import { notifyCustomer, notifyRoles } from "@/services/notificationService";
@@ -24,6 +26,13 @@ export async function GET(req: NextRequest) {
     const mine = searchParams.get("mine") === "true";
     const requestedBranchId = searchParams.get("branchId") || undefined;
     const status = (searchParams.get("status") as OrderStatus | null) || undefined;
+    const statusGroup =
+      (searchParams.get("statusGroup")?.toUpperCase() as OrderStatusGroup | null) ||
+      undefined;
+    const search = searchParams.get("search") || undefined;
+    const dateFrom = searchParams.get("dateFrom") || undefined;
+    const dateTo = searchParams.get("dateTo") || undefined;
+    const includeSummary = searchParams.get("summary") === "true";
     const limitParam = searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
 
@@ -43,30 +52,57 @@ export async function GET(req: NextRequest) {
           { status: 403 }
         );
       }
-      const orders = await getOrders({
-        branchId: session.branchId,
-        status,
-        limit: limit && Number.isFinite(limit) ? limit : undefined,
-      });
-      return NextResponse.json({ orders });
+      const [orders, summary] = await Promise.all([
+        getOrders({
+          branchId: session.branchId,
+          status,
+          statusGroup,
+          search,
+          dateFrom,
+          dateTo,
+          limit: limit && Number.isFinite(limit) ? limit : undefined,
+        }),
+        includeSummary
+          ? getOrderSummary({ branchId: session.branchId })
+          : Promise.resolve(undefined),
+      ]);
+      return NextResponse.json({ orders, ...(summary ? { summary } : {}) });
     }
 
     if (session.role === "CUSTOMER" || mine) {
-      const orders = await getOrders({
-        customerId: session.customerId,
-        branchId: requestedBranchId,
-        status,
-        limit: limit && Number.isFinite(limit) ? limit : undefined,
-      });
-      return NextResponse.json({ orders });
+      const [orders, summary] = await Promise.all([
+        getOrders({
+          customerId: session.customerId,
+          branchId: requestedBranchId,
+          status,
+          statusGroup,
+          search,
+          dateFrom,
+          dateTo,
+          limit: limit && Number.isFinite(limit) ? limit : undefined,
+        }),
+        includeSummary
+          ? getOrderSummary({ customerId: session.customerId })
+          : Promise.resolve(undefined),
+      ]);
+      return NextResponse.json({ orders, ...(summary ? { summary } : {}) });
     }
 
-    const orders = await getOrders({
-      branchId: requestedBranchId,
-      status,
-      limit: limit && Number.isFinite(limit) ? limit : undefined,
-    });
-    return NextResponse.json({ orders });
+    const [orders, summary] = await Promise.all([
+      getOrders({
+        branchId: requestedBranchId,
+        status,
+        statusGroup,
+        search,
+        dateFrom,
+        dateTo,
+        limit: limit && Number.isFinite(limit) ? limit : undefined,
+      }),
+      includeSummary
+        ? getOrderSummary({ branchId: requestedBranchId })
+        : Promise.resolve(undefined),
+    ]);
+    return NextResponse.json({ orders, ...(summary ? { summary } : {}) });
   } catch (error) {
     console.error("GET /api/orders error:", error);
     return NextResponse.json({ error: "Failed to fetch orders." }, { status: 500 });

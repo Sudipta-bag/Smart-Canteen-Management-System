@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { OrderDTO, OrderStatus as OrderStatusType } from "@/types/order";
+import { formatOrderDate, formatOrderTime } from "@/lib/istTime";
 import { OrderStatus } from "./OrderStatus";
 
 interface OrderTableProps {
@@ -51,13 +52,11 @@ export function OrderTable({
                     <p className="font-mono text-xs font-extrabold text-[#141728]">
                       {order.orderNumber}
                     </p>
+                    <p className="text-[11px] font-medium text-slate-500">
+                      {formatOrderDate(order.createdAt)}
+                    </p>
                     <p className="text-[11px] text-slate-400">
-                      {new Date(order.createdAt).toLocaleTimeString("en-IN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        timeZone: "Asia/Kolkata",
-                      })}{" "}
-                      IST
+                      {formatOrderTime(order.createdAt)} IST
                     </p>
                   </td>
                   {!hideBranchColumn && (
