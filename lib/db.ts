@@ -21,11 +21,19 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
 }
 
+export function isSqliteDatabase(): boolean {
+  const url = (process.env.DATABASE_URL || "").trim();
+  return url.startsWith("file:");
+}
+
 /**
  * Ensures SQLite WAL mode, memory cache, and busy_timeout are configured once
- * per process before concurrent transaction bursts.
+ * per process before concurrent transaction bursts. No-op on PostgreSQL.
  */
 export function ensureSqliteReady(): Promise<void> {
+  if (!isSqliteDatabase()) {
+    return Promise.resolve();
+  }
   if (!globalForPrisma.sqlitePragmaPromise) {
     globalForPrisma.sqlitePragmaPromise = prisma
       .$queryRawUnsafe("PRAGMA journal_mode = WAL;")
@@ -83,7 +91,7 @@ export async function runWithDbRetry<T>(
   maxRetries = 5
 ): Promise<T> {
   await ensureSqliteReady();
-  return enqueueWrite(async () => {
+  const executeWithRetries = async () => {
     let attempt = 0;
     while (true) {
       try {
@@ -98,7 +106,12 @@ export async function runWithDbRetry<T>(
         await new Promise((resolve) => setTimeout(resolve, baseMs + jitterMs));
       }
     }
-  });
+  };
+
+  // Serialize writes on SQLite; PostgreSQL uses native MVCC concurrent writes
+  return isSqliteDatabase()
+    ? enqueueWrite(executeWithRetries)
+    : executeWithRetries();
 }
 
 /**
