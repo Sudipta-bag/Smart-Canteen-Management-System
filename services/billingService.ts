@@ -133,16 +133,21 @@ export async function settleOrderPayment(
         include: ORDER_DETAIL_INCLUDE,
       });
 
-      const txUpdate = await tx.paymentTransaction.updateMany({
+      const existingTx = await tx.paymentTransaction.findUnique({
         where: { orderId },
-        data: {
-          method: paymentMethod,
-          transactionRef: txRef,
-          status: "SETTLED",
-        },
+        select: { id: true, transactionRef: true },
       });
 
-      if (txUpdate.count === 0) {
+      if (existingTx) {
+        await tx.paymentTransaction.update({
+          where: { id: existingTx.id },
+          data: {
+            method: paymentMethod,
+            transactionRef: existingTx.transactionRef || txRef,
+            status: "SETTLED",
+          },
+        });
+      } else {
         await tx.paymentTransaction.create({
           data: {
             gatewayOrderId: generateGatewayOrderId("POS"),

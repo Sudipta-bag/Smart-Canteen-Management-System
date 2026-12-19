@@ -544,7 +544,7 @@ export function MyOrdersPanel({
                   </div>
                 </div>
 
-                {/* Live Progress Tracker (Swiggy/Zomato/Flipkart style) */}
+                {/* Live Progress Tracker */}
                 <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2">
                   <OrderTrackerBar
                     status={order.status}

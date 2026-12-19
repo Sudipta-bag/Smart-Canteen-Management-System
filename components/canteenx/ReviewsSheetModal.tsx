@@ -93,7 +93,7 @@ export function ReviewsSheetModal({
           <p className="text-xs text-slate-500">{target.subtitle}</p>
         )}
 
-        {/* Rating Breakdown Summary Card (Flipkart / Zomato style) */}
+        {/* Rating Breakdown Summary Card */}
         <div className="grid grid-cols-1 gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12">
           <div className="flex flex-col items-center justify-center border-b border-slate-200 pb-3 sm:col-span-4 sm:border-r sm:border-b-0 sm:pr-3 sm:pb-0">
             <div

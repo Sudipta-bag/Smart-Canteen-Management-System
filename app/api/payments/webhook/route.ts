@@ -68,9 +68,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (cxSignature) {
-      const secret =
-        process.env.PAYMENT_WEBHOOK_SECRET?.trim() ||
-        process.env.AUTH_SECRET?.trim();
+      const secret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
       if (!secret || !verifyHmacHex(rawBody, cxSignature, secret)) {
         return NextResponse.json(
           { error: "Invalid webhook signature." },

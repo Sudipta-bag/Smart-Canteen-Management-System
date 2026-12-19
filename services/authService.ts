@@ -197,14 +197,27 @@ export async function registerAccount(
     };
   }
 
-  const allowedSignupTypes: AccountType[] = [
-    "STUDENT",
-    "FACULTY",
-    "ADMIN",
-    "UNIVERSITY",
-    "DEPARTMENT",
-    "ACCOUNTS",
-  ];
+  const allowedSignupTypes: AccountType[] = ["STUDENT", "FACULTY"];
+  if (input.accountType === "ADMIN") {
+    const existingAdminCount = await prisma.customer.count({
+      where: { accountType: "ADMIN" },
+    });
+    if (existingAdminCount > 0) {
+      return {
+        ok: false,
+        error:
+          "An Admin account already exists. Additional Admin or portal accounts must be created by an existing Admin.",
+      };
+    }
+    allowedSignupTypes.push("ADMIN");
+  } else if (!allowedSignupTypes.includes(input.accountType)) {
+    return {
+      ok: false,
+      error:
+        "Self-registration is only open for Student and Faculty accounts. Portal accounts are provisioned by Admin.",
+    };
+  }
+
   const normalizedType: AccountType = allowedSignupTypes.includes(input.accountType)
     ? input.accountType
     : "STUDENT";
@@ -229,6 +242,13 @@ export async function registerAccount(
   const passwordHash = hashPassword(input.password);
 
   if (existing) {
+    if (existing.accountType !== "STUDENT" && existing.accountType !== "FACULTY") {
+      return {
+        ok: false,
+        error:
+          "This phone number or email is linked to a staff/admin record. Contact Admin to activate.",
+      };
+    }
     await prisma.customer.update({
       where: { id: existing.id },
       data: {

@@ -163,6 +163,9 @@ export async function POST(req: NextRequest) {
         const isCashDue =
           createdOrder.paymentMethod === "CASH" &&
           createdOrder.paymentStatus === "UNPAID";
+        const isUpiUtrPending =
+          createdOrder.paymentMethod === "UPI" &&
+          createdOrder.paymentStatus === "UNPAID";
 
         const notifyTasks: Promise<unknown>[] = [];
 
@@ -173,12 +176,16 @@ export async function POST(req: NextRequest) {
               branchId: createdOrder.branchId,
               title: isCashDue
                 ? `Order Confirmed (Cash Due) • ${createdOrder.orderNumber}`
+                : isUpiUtrPending
+                ? `Order Placed (UTR Pending Verification) • ${createdOrder.orderNumber}`
                 : `Order Confirmed & Paid • ${createdOrder.orderNumber}`,
               message: isCashDue
                 ? `Pay ${totalLabel} cash at ${branchLabel} counter (${itemCount} ${itemCount === 1 ? "item" : "items"}). Token: ${createdOrder.couponToken || createdOrder.orderNumber}.`
+                : isUpiUtrPending
+                ? `UTR ${createdOrder.paymentTransaction?.transactionRef || ""} submitted for ${totalLabel} at ${branchLabel}. Counter will verify payment.`
                 : `${totalLabel} paid via UPI (${itemCount} ${itemCount === 1 ? "item" : "items"}) at ${branchLabel}. Token: ${createdOrder.couponToken || createdOrder.orderNumber}.`,
               category: "ORDER",
-              link: "/?myOrders=1",
+              link: "/my-orders",
             })
           );
 
@@ -233,9 +240,13 @@ export async function POST(req: NextRequest) {
             branchId: createdOrder.branchId,
             title: isCashDue
               ? `Cash Due at Counter • ${createdOrder.orderNumber}`
+              : isUpiUtrPending
+              ? `UPI UTR Pending Verification • ${createdOrder.orderNumber}`
               : `UPI Payment Received • ${createdOrder.orderNumber}`,
             message: isCashDue
               ? `${totalLabel} cash order placed at ${branchLabel} (pending counter collection).`
+              : isUpiUtrPending
+              ? `${totalLabel} UPI order with UTR ${createdOrder.paymentTransaction?.transactionRef || ""} awaiting verification at ${branchLabel}.`
               : `${totalLabel} collected at ${branchLabel} via UPI.`,
             category: "BILLING",
             link: "/accounts",

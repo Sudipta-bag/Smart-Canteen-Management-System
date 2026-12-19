@@ -233,36 +233,29 @@ export async function calculateAndValidateOrderDraft(input: {
   };
 }
 
-const APP_UPI_ACCOUNTS: Record<string, { pa: string; pn: string }> = {
-  Navi: { pa: "9593489252@nyes", pn: "SUDIPTA BAG" },
-  GPay: { pa: "sudiptabag256@oksbi", pn: "Sudipta Bag" },
-  PhonePe: { pa: "9593489252@ybl", pn: "SUDIPTA BAG" },
-  BHIM: { pa: "9593489252@upi", pn: "SUDIPTA BAG" },
-};
-
 function resolveUpiAccountForApp(
-  upiApp: string,
   configuredVpa: string,
   configuredPayee: string,
   branchVpa?: string | null,
   branchPayee?: string | null,
   branchName?: string
-): { pa: string; pn: string } {
+): { pa: string; pn: string; isConfiguredMerchant: boolean } {
   if (branchVpa && branchVpa.trim()) {
     return {
       pa: branchVpa.trim(),
       pn: branchPayee?.trim() || branchName || configuredPayee || "CanteenX",
+      isConfiguredMerchant: true,
     };
   }
 
-  const mapped = APP_UPI_ACCOUNTS[upiApp];
-  if (mapped) return mapped;
-
+  const trimmedSysVpa = (configuredVpa || "").trim();
   const isPlaceholder =
-    !configuredVpa || configuredVpa === "canteenx.campus@okicici";
+    !trimmedSysVpa || trimmedSysVpa === "canteenx.campus@okicici";
+
   return {
-    pa: isPlaceholder ? "9593489252@upi" : configuredVpa,
-    pn: isPlaceholder ? "SUDIPTA BAG" : configuredPayee || "SUDIPTA BAG",
+    pa: trimmedSysVpa || "canteenx.campus@okicici",
+    pn: configuredPayee?.trim() || branchName || "CanteenX",
+    isConfiguredMerchant: !isPlaceholder,
   };
 }
 
@@ -284,8 +277,11 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
 
   const upiApp = input.upiApp?.trim() || "Navi";
   const gatewayOrderId = generateGatewayOrderId("PAY");
-  const { pa: merchantVpa, pn: payeeName } = resolveUpiAccountForApp(
-    upiApp,
+  const {
+    pa: merchantVpa,
+    pn: payeeName,
+    isConfiguredMerchant,
+  } = resolveUpiAccountForApp(
     sysSettings.merchantUpiId,
     sysSettings.merchantPayeeName,
     draft.branchMerchantUpiId,
@@ -293,8 +289,10 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
     draft.branchName
   );
   const upiQuery = [
-    `pa=${merchantVpa}`,
+    `pa=${encodeURIComponent(merchantVpa)}`,
     `pn=${encodeURIComponent(payeeName)}`,
+    `mc=5814`,
+    `mode=02`,
     `tr=${encodeURIComponent(gatewayOrderId)}`,
     `am=${draft.totalAmount.toFixed(2)}`,
     `cu=INR`,
@@ -379,6 +377,8 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
     mode: trimmedUpiId ? ("COLLECT" as const) : ("INTENT_QR" as const),
     expiresAt: new Date(txRow.createdAt.getTime() + 5 * 60 * 1000).toISOString(),
     razorpay: razorpayConfig,
+    paymentFlowMode: razorpayConfig ? ("GATEWAY" as const) : ("DIRECT_UPI" as const),
+    isConfiguredMerchant: Boolean(razorpayConfig) || isConfiguredMerchant,
     status: txRow.status,
   };
 }
@@ -406,7 +406,7 @@ export async function authorizePaymentTransaction(input: {
       await tx.paymentTransaction.updateMany({
         where: {
           gatewayOrderId: input.gatewayOrderId,
-          status: "INITIATED",
+          status: { in: ["INITIATED", "PENDING_VERIFICATION"] },
         },
         data: {
           status: "AUTHORIZED",
@@ -422,6 +422,70 @@ export async function authorizePaymentTransaction(input: {
   });
 }
 
+const UTR_12_DIGIT_REGEX = /^\d{12}$/;
+
+export async function submitUpiUtrReference(input: {
+  gatewayOrderId: string;
+  utr: string;
+  customerId: string;
+}) {
+  const cleanUtr = input.utr.trim();
+  if (!UTR_12_DIGIT_REGEX.test(cleanUtr)) {
+    throw new Error(
+      "Enter a valid 12-digit numeric UPI Reference / UTR number from your payment receipt."
+    );
+  }
+
+  return runWriteTransaction(async (tx) => {
+    const existing = await tx.paymentTransaction.findFirst({
+      where: {
+        gatewayOrderId: input.gatewayOrderId,
+        customerId: input.customerId,
+      },
+    });
+    if (!existing) {
+      throw new Error("Payment session not found.");
+    }
+    if (existing.orderId) {
+      throw new Error("This payment session has already been used for an order.");
+    }
+    if (existing.status === "CANCELLED" || existing.status === "FAILED") {
+      throw new Error(`Payment session is ${existing.status.toLowerCase()}. Please start a new payment.`);
+    }
+    if (Date.now() - existing.createdAt.getTime() > 15 * 60 * 1000) {
+      throw new Error("Payment session expired. Please initiate payment again.");
+    }
+    if (existing.status === "AUTHORIZED" || existing.status === "VERIFIED") {
+      return existing;
+    }
+
+    const duplicateUtr = await tx.paymentTransaction.findFirst({
+      where: {
+        transactionRef: cleanUtr,
+        id: { not: existing.id },
+      },
+      select: { id: true },
+    });
+    if (duplicateUtr) {
+      throw new Error(
+        "This 12-digit UTR / Transaction ID has already been submitted on another order."
+      );
+    }
+
+    await tx.paymentTransaction.update({
+      where: { id: existing.id },
+      data: {
+        transactionRef: cleanUtr,
+        status: "PENDING_VERIFICATION",
+      },
+    });
+
+    return tx.paymentTransaction.findUniqueOrThrow({
+      where: { id: existing.id },
+    });
+  });
+}
+
 export async function verifyRazorpayPaymentSignature(input: {
   gatewayOrderId: string;
   razorpayOrderId: string;
@@ -429,9 +493,10 @@ export async function verifyRazorpayPaymentSignature(input: {
   razorpaySignature: string;
   customerId: string;
 }) {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-  if (!keySecret) {
-    throw new Error("Razorpay secret is not configured on the server.");
+  if (!keyId || !keySecret) {
+    throw new Error("Razorpay credentials are not configured on the server.");
   }
 
   const tx = await prisma.paymentTransaction.findFirst({
@@ -458,9 +523,50 @@ export async function verifyRazorpayPaymentSignature(input: {
     throw new Error("Invalid Razorpay payment signature.");
   }
 
+  // Server-to-server verification with Razorpay Payments API to confirm captured/authorized amount
+  const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+  const rzpPaymentRes = await fetch(
+    `https://api.razorpay.com/v1/payments/${encodeURIComponent(input.razorpayPaymentId)}`,
+    {
+      method: "GET",
+      headers: { Authorization: `Basic ${authHeader}` },
+      cache: "no-store",
+    }
+  );
+  if (!rzpPaymentRes.ok) {
+    throw new Error("Unable to confirm payment status with Razorpay server.");
+  }
+  const rzpPayment = (await rzpPaymentRes.json()) as {
+    status?: string;
+    order_id?: string;
+    amount?: number;
+    currency?: string;
+    acquirer_data?: { upi_transaction_id?: string; rrn?: string };
+  };
+
+  if (
+    rzpPayment.order_id !== input.razorpayOrderId ||
+    (rzpPayment.status !== "captured" && rzpPayment.status !== "authorized")
+  ) {
+    throw new Error("Razorpay payment is not captured or authorized.");
+  }
+  const expectedPaise = Math.round(tx.amount * 100);
+  if (
+    typeof rzpPayment.amount !== "number" ||
+    Math.abs(rzpPayment.amount - expectedPaise) > 100 ||
+    (rzpPayment.currency && rzpPayment.currency !== "INR")
+  ) {
+    throw new Error("Paid amount does not match the order total.");
+  }
+
+  const bankUtr =
+    rzpPayment.acquirer_data?.upi_transaction_id ||
+    rzpPayment.acquirer_data?.rrn ||
+    input.razorpayPaymentId;
+
   return authorizePaymentTransaction({
     gatewayOrderId: input.gatewayOrderId,
-    transactionRef: input.razorpayPaymentId,
+    transactionRef: String(bankUtr),
   });
 }
 
@@ -615,6 +721,12 @@ export async function createOrder(input: CreateOrderInput) {
     );
   }
 
+  if (input.paymentMethod === "UPI" && !input.gatewayOrderId?.trim()) {
+    throw new Error(
+      "UPI payment session is required. Please complete UPI payment before placing the order."
+    );
+  }
+
   const trimmedUpiId = input.upiId?.trim() || "";
   if (
     input.paymentMethod === "UPI" &&
@@ -624,29 +736,14 @@ export async function createOrder(input: CreateOrderInput) {
     throw new Error("Invalid UPI ID format (expected format: name@bank).");
   }
 
-  const paymentStatus = input.paymentMethod === "CASH" ? "UNPAID" : "PAID";
   const paymentNoteTag =
     input.paymentMethod === "UPI" && (input.upiApp || trimmedUpiId)
       ? `[UPI: ${[input.upiApp, trimmedUpiId].filter(Boolean).join(" / ")}]`
       : "";
-  const combinedNotes = [input.notes?.trim(), paymentNoteTag]
-    .filter(Boolean)
-    .join(" ");
 
   return runWriteTransaction(async (tx) => {
     const orderNumber = generateUniqueOrderNumber();
     const couponToken = generateCouponToken(draft.branchSlug);
-
-      if (input.customerId) {
-        await tx.customer.update({
-          where: { id: input.customerId },
-          data: {
-            loyaltyPoints: {
-              increment: Math.max(5, Math.floor(draft.totalAmount / 20)),
-            },
-          },
-        });
-      }
 
       if (draft.assignedTableId) {
         const occupied = await tx.table.updateMany({
@@ -664,10 +761,14 @@ export async function createOrder(input: CreateOrderInput) {
       let verifiedApp = input.upiApp?.trim() || "UPI";
       let verifiedUpiId = trimmedUpiId || null;
       let existingGatewayRef: string | null = null;
+      let orderPaymentStatus: "PAID" | "UNPAID" =
+        input.paymentMethod === "CASH" ? "UNPAID" : "UNPAID";
+      let nextGatewayStatus = "VERIFIED";
+      let utrVerifyNote = "";
 
-      if (input.paymentMethod === "UPI" && input.gatewayOrderId) {
+      if (input.paymentMethod === "UPI") {
         const gw = await tx.paymentTransaction.findUnique({
-          where: { gatewayOrderId: input.gatewayOrderId },
+          where: { gatewayOrderId: input.gatewayOrderId! },
         });
         if (!gw) {
           throw new Error("Payment session not found. Please retry payment.");
@@ -675,19 +776,51 @@ export async function createOrder(input: CreateOrderInput) {
         if (input.customerId && gw.customerId && gw.customerId !== input.customerId) {
           throw new Error("Payment session belongs to another user.");
         }
-        if ((gw.status !== "INITIATED" && gw.status !== "AUTHORIZED") || gw.orderId) {
-          throw new Error("This payment session has already been processed or expired.");
+        if (gw.orderId) {
+          throw new Error("This payment session has already been used for an order.");
+        }
+        if (Date.now() - gw.createdAt.getTime() > 15 * 60 * 1000) {
+          throw new Error("Payment session expired. Please initiate payment again.");
         }
         if (Math.abs(gw.amount - draft.totalAmount) > 0.5) {
           throw new Error(
             "Cart total changed during payment. Please re-initiate UPI payment."
           );
         }
+
+        if (gw.status === "AUTHORIZED") {
+          orderPaymentStatus = "PAID";
+          nextGatewayStatus = "VERIFIED";
+        } else if (gw.status === "PENDING_VERIFICATION" && gw.transactionRef) {
+          orderPaymentStatus = "UNPAID";
+          nextGatewayStatus = "PENDING_VERIFICATION";
+          utrVerifyNote = `[UTR Submitted: ${gw.transactionRef} • Verify at Counter]`;
+        } else {
+          throw new Error(
+            "UPI payment is not confirmed yet. Complete payment in your UPI app or submit your 12-digit UTR."
+          );
+        }
+
         verifiedGatewayRowId = gw.id;
         verifiedApp = gw.upiApp || verifiedApp;
         verifiedUpiId = gw.upiId || verifiedUpiId;
         existingGatewayRef = gw.transactionRef || null;
       }
+
+      if (input.customerId) {
+        await tx.customer.update({
+          where: { id: input.customerId },
+          data: {
+            loyaltyPoints: {
+              increment: Math.max(5, Math.floor(draft.totalAmount / 20)),
+            },
+          },
+        });
+      }
+
+      const combinedNotes = [input.notes?.trim(), paymentNoteTag, utrVerifyNote]
+        .filter(Boolean)
+        .join(" ");
 
       const created = await tx.order.create({
         data: {
@@ -695,7 +828,7 @@ export async function createOrder(input: CreateOrderInput) {
           couponToken,
           status: "PREPARING",
           orderType: draft.orderType,
-          paymentStatus,
+          paymentStatus: orderPaymentStatus,
           paymentMethod: input.paymentMethod,
           subtotal: draft.subtotal,
           tax: draft.tax,
@@ -711,15 +844,13 @@ export async function createOrder(input: CreateOrderInput) {
         },
       });
 
-      const txRef = existingGatewayRef || generateTxRef("UTR");
-
       if (verifiedGatewayRowId) {
         const linked = await tx.paymentTransaction.updateMany({
           where: { id: verifiedGatewayRowId, orderId: null },
           data: {
             orderId: created.id,
-            transactionRef: txRef,
-            status: "VERIFIED",
+            ...(existingGatewayRef ? { transactionRef: existingGatewayRef } : {}),
+            status: nextGatewayStatus,
           },
         });
         if (linked.count === 0) {
@@ -729,15 +860,15 @@ export async function createOrder(input: CreateOrderInput) {
         await tx.paymentTransaction.create({
           data: {
             gatewayOrderId: generateGatewayOrderId("PAY"),
-            transactionRef: input.paymentMethod === "UPI" ? txRef : null,
+            transactionRef: null,
             orderId: created.id,
             branchId: input.branchId || null,
             customerId: input.customerId || null,
             amount: draft.totalAmount,
             method: input.paymentMethod,
-            upiApp: input.paymentMethod === "UPI" ? verifiedApp : null,
-            upiId: input.paymentMethod === "UPI" ? verifiedUpiId : null,
-            status: input.paymentMethod === "CASH" ? "CASH_PENDING" : "VERIFIED",
+            upiApp: null,
+            upiId: null,
+            status: "CASH_PENDING",
           },
         });
       }

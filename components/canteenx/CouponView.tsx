@@ -266,6 +266,14 @@ export function CouponView({
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Paid & Confirmed
                 </span>
+              ) : order.paymentStatus === "REFUNDED" ? (
+                <span className="inline-flex items-center gap-1 font-bold text-sky-600">
+                  Refunded
+                </span>
+              ) : order.paymentMethod === "UPI" ? (
+                <span className="inline-flex items-center gap-1 font-bold text-amber-600">
+                  UTR Submitted • Counter Verifying
+                </span>
               ) : (
                 <span className="inline-flex items-center gap-1 font-bold text-amber-600">
                   Pay Cash at Counter
@@ -276,7 +284,13 @@ export function CouponView({
             <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  {order.paymentStatus === "PAID" ? "Total Paid" : "Cash Due at Counter"}
+                  {order.paymentStatus === "PAID"
+                    ? "Total Paid"
+                    : order.paymentStatus === "REFUNDED"
+                    ? "Refunded Amount"
+                    : order.paymentMethod === "UPI"
+                    ? "UPI Amount (Verifying)"
+                    : "Cash Due at Counter"}
                 </p>
                 <p className="text-xl font-extrabold text-[#F96D2F]">
                   ₹{order.totalAmount}
@@ -286,6 +300,14 @@ export function CouponView({
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-extrabold text-emerald-600">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   PAID
+                </span>
+              ) : order.paymentStatus === "REFUNDED" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-3 py-1 text-xs font-extrabold text-sky-700 ring-1 ring-sky-200">
+                  REFUNDED
+                </span>
+              ) : order.paymentMethod === "UPI" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-extrabold text-amber-700 ring-1 ring-amber-200">
+                  VERIFY UTR
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-extrabold text-amber-700 ring-1 ring-amber-200">

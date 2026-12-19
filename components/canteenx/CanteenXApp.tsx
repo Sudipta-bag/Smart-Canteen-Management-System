@@ -120,6 +120,8 @@ export function CanteenXApp() {
   myOrdersRef.current = myOrders;
   const stepRef = useRef<FlowStep>("branches");
   stepRef.current = step;
+  const cartRef = useRef<CartItem[]>([]);
+  cartRef.current = cart;
   const userRef = useRef<SessionUser | null>(null);
   userRef.current = user;
   const branchMenuCacheRef = useRef<
@@ -485,6 +487,22 @@ export function CanteenXApp() {
       }
 
       if (targetStep === "payment") {
+        if (cartRef.current.length === 0) {
+          const fallbackStep: FlowStep = selectedBranchRef.current
+            ? "menu"
+            : "branches";
+          setPaymentError(null);
+          setStep(fallbackStep);
+          window.history.replaceState(
+            {
+              cxStep: fallbackStep,
+              branchId: selectedBranchRef.current?.id ?? null,
+            } satisfies CxHistoryState,
+            "",
+            buildStepUrl(fallbackStep, selectedBranchRef.current)
+          );
+          return;
+        }
         setStep("payment");
         return;
       }
@@ -497,6 +515,18 @@ export function CanteenXApp() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [loadBranchMenuAndTables]);
+
+  useEffect(() => {
+    if (step === "payment" && cart.length === 0) {
+      const fallbackStep: FlowStep = selectedBranch ? "menu" : "branches";
+      setPaymentError(null);
+      setStep(fallbackStep);
+      replaceCxHistory(
+        { cxStep: fallbackStep, branchId: selectedBranch?.id ?? null },
+        buildStepUrl(fallbackStep, selectedBranch)
+      );
+    }
+  }, [step, cart.length, selectedBranch, replaceCxHistory]);
 
   const syncLiveStorefront = useCallback(async (force = false) => {
     const activeUser = userRef.current;
@@ -1366,7 +1396,7 @@ export function CanteenXApp() {
         </main>
       )}
 
-      {step === "payment" && selectedBranch && (
+      {step === "payment" && selectedBranch && cart.length > 0 && (
         <PaymentView
           branchId={selectedBranch.id}
           branchName={selectedBranch.name}

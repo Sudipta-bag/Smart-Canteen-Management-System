@@ -4,7 +4,6 @@ import { getServerSession, SESSION_COOKIE_NAME } from "@/lib/auth";
 import {
   mapAccountTypeToSessionRole,
   registerAccount,
-  requestLoginOtp,
   verifyLoginOtp,
   verifyPasswordAndRequestOtp,
 } from "@/services/authService";
@@ -190,11 +189,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "request-otp") {
-      const result = await requestLoginOtp(identifier, channel);
-      if (!result.ok) {
-        return NextResponse.json({ error: result.error }, { status: 400 });
-      }
-      return NextResponse.json(result);
+      return NextResponse.json(
+        { error: "Password verification is required before requesting an OTP." },
+        { status: 403 }
+      );
     }
 
     if (action === "verify-otp") {

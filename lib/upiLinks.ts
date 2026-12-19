@@ -47,9 +47,7 @@ export function buildUpiAppDeepLink(
   if (platform === "android") {
     const pkg = ANDROID_UPI_PACKAGES[app as UpiAppId];
     if (pkg && query) {
-      return `intent://pay?${query}#Intent;scheme=upi;package=${pkg};S.browser_fallback_url=${encodeURIComponent(
-        upiUri
-      )};end`;
+      return `intent://pay?${query}#Intent;scheme=upi;package=${pkg};end`;
     }
     return upiUri;
   }

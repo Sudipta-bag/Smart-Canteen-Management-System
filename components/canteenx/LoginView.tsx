@@ -428,9 +428,11 @@ export function LoginView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "request-otp",
+          action: "login-password",
+          accountType,
           channel,
           identifier,
+          password,
         }),
       });
       const data = await res.json();

@@ -5,6 +5,7 @@ import { coalesceIdempotentRequest } from "@/lib/idempotency";
 import {
   cancelPaymentTransaction,
   initiateUpiPayment,
+  submitUpiUtrReference,
   verifyRazorpayPaymentSignature,
 } from "@/services/orderService";
 
@@ -126,6 +127,21 @@ export async function POST(req: NextRequest) {
         customerId: session.customerId,
       });
       return NextResponse.json({ ok: true, transaction: verified });
+    }
+
+    if (action === "submit_utr") {
+      if (!body?.gatewayOrderId || !body?.utr) {
+        return NextResponse.json(
+          { error: "Payment session and 12-digit UTR number are required." },
+          { status: 400 }
+        );
+      }
+      const updated = await submitUpiUtrReference({
+        gatewayOrderId: String(body.gatewayOrderId),
+        utr: String(body.utr),
+        customerId: session.customerId,
+      });
+      return NextResponse.json({ ok: true, transaction: updated });
     }
 
     return NextResponse.json({ error: "Unsupported payment action." }, { status: 400 });
