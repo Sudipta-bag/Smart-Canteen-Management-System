@@ -1,17 +1,40 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AlertCircle, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { AppFooter } from "./AppFooter";
 import { ACTION_ERROR_EVENT } from "@/lib/actionFeedback";
+import {
+  AuthSessionResponse,
+  fetchAuthSession,
+  getCachedValue,
+} from "@/lib/clientCache";
+import { SessionUser } from "@/types/user";
 
 interface DashboardLayoutProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+}
+
+const PORTAL_ALLOWED_ROLES = new Set([
+  "ADMIN",
+  "CANTEEN_MANAGER",
+  "CAFETERIA_STAFF",
+  "UNIVERSITY",
+  "DEPARTMENT",
+  "ACCOUNTS",
+]);
+
+function hasPortalAccess(user: SessionUser | null): boolean {
+  if (!user) return false;
+  return (
+    PORTAL_ALLOWED_ROLES.has(user.role) ||
+    (user.accountType ? PORTAL_ALLOWED_ROLES.has(user.accountType) : false)
+  );
 }
 
 export function DashboardLayout({
@@ -21,11 +44,58 @@ export function DashboardLayout({
 }: DashboardLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(() => {
+    const cached = getCachedValue<AuthSessionResponse>("/api/auth/login");
+    return cached?.authenticated && cached?.user ? cached.user : null;
+  });
+  const [authLoaded, setAuthLoaded] = useState<boolean>(() => {
+    return getCachedValue<AuthSessionResponse>("/api/auth/login") !== null;
+  });
   const pathname = usePathname();
+  const router = useRouter();
 
   useEffect(() => {
     setActionError(null);
   }, [pathname]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const verifyPortalAuth = (force = false) => {
+      fetchAuthSession(force)
+        .then((data) => {
+          if (cancelled) return;
+          if (data?.authenticated && data?.user) {
+            setUser(data.user);
+          } else {
+            setUser(null);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setUser(null);
+        })
+        .finally(() => {
+          if (!cancelled) setAuthLoaded(true);
+        });
+    };
+
+    verifyPortalAuth(true);
+    const onAuthChanged = () => verifyPortalAuth(true);
+    window.addEventListener("canteen-auth-changed", onAuthChanged);
+    window.addEventListener("canteen-updated", onAuthChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("canteen-auth-changed", onAuthChanged);
+      window.removeEventListener("canteen-updated", onAuthChanged);
+    };
+  }, [pathname]);
+
+  const authorized = hasPortalAccess(user);
+
+  useEffect(() => {
+    if (authLoaded && !authorized) {
+      router.replace("/");
+    }
+  }, [authLoaded, authorized, router]);
 
   useEffect(() => {
     function handleErrorEvent(event: Event) {
@@ -35,6 +105,19 @@ export function DashboardLayout({
     window.addEventListener(ACTION_ERROR_EVENT, handleErrorEvent);
     return () => window.removeEventListener(ACTION_ERROR_EVENT, handleErrorEvent);
   }, []);
+
+  if (!authLoaded || !authorized) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FC] px-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#F96D2F]/25 border-t-[#F96D2F]" />
+          <p className="text-sm font-bold text-[#141728]">
+            {!authLoaded ? "Loading portal..." : "Redirecting to storefront..."}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-dvh lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible bg-[#F8F9FC]">

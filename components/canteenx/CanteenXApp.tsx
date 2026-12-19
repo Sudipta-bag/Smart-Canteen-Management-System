@@ -69,6 +69,7 @@ function buildStepUrl(nextStep: FlowStep, branch?: BranchDTO | null, orderNumber
 export function CanteenXApp() {
   const router = useRouter();
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [redirectingPortal, setRedirectingPortal] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [step, setStep] = useState<FlowStep>("branches");
 
@@ -122,6 +123,8 @@ export function CanteenXApp() {
   stepRef.current = step;
   const cartRef = useRef<CartItem[]>([]);
   cartRef.current = cart;
+  const confirmedOrderRef = useRef<OrderDTO | null>(null);
+  confirmedOrderRef.current = confirmedOrder;
   const userRef = useRef<SessionUser | null>(null);
   userRef.current = user;
   const branchMenuCacheRef = useRef<
@@ -265,8 +268,27 @@ export function CanteenXApp() {
 
   const loadSessionAndCatalog = useCallback(async () => {
     try {
-      const [sessionData, menuData, sd] = await Promise.all([
-        fetchAuthSession(),
+      const sessionData = await fetchAuthSession(true);
+      if (sessionData.authenticated && sessionData.user) {
+        const loggedUser: SessionUser = sessionData.user;
+        if (redirectForRole(loggedUser)) {
+          setRedirectingPortal(true);
+          return;
+        }
+        setUser(loggedUser);
+        if (
+          typeof window !== "undefined" &&
+          new URLSearchParams(window.location.search).get("myOrders") === "1"
+        ) {
+          setMyOrdersOpen(true);
+          fetch("/api/orders?mine=true")
+            .then((r) => r.json())
+            .then((d) => setMyOrders(Array.isArray(d.orders) ? d.orders : []))
+            .catch(() => setMyOrders([]));
+        }
+      }
+
+      const [menuData, sd] = await Promise.all([
         fetchJsonCached<{ branches?: BranchDTO[] }>("/api/menu", 10_000).catch(
           () => ({ branches: [] })
         ),
@@ -288,23 +310,6 @@ export function CanteenXApp() {
           maintenanceMessage: sd.settings.maintenanceMessage ?? "",
           allowReviews: sd.settings.allowReviews ?? true,
         });
-      }
-      if (sessionData.authenticated && sessionData.user) {
-        const loggedUser: SessionUser = sessionData.user;
-        if (redirectForRole(loggedUser)) {
-          return;
-        }
-        setUser(loggedUser);
-        if (
-          typeof window !== "undefined" &&
-          new URLSearchParams(window.location.search).get("myOrders") === "1"
-        ) {
-          setMyOrdersOpen(true);
-          fetch("/api/orders?mine=true")
-            .then((r) => r.json())
-            .then((d) => setMyOrders(Array.isArray(d.orders) ? d.orders : []))
-            .catch(() => setMyOrders([]));
-        }
       }
 
       const loadedBranches: BranchDTO[] = Array.isArray(menuData.branches)
@@ -508,7 +513,38 @@ export function CanteenXApp() {
       }
 
       if (targetStep === "coupon") {
-        setStep("coupon");
+        if (confirmedOrderRef.current) {
+          setStep("coupon");
+          return;
+        }
+        if (state.couponOrderNumber) {
+          fetch(`/api/orders/${encodeURIComponent(state.couponOrderNumber)}`, {
+            cache: "no-store",
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d?.order) {
+                setConfirmedOrder(d.order);
+                setStep("coupon");
+              } else {
+                const fallbackStep: FlowStep = selectedBranchRef.current
+                  ? "menu"
+                  : "branches";
+                setStep(fallbackStep);
+              }
+            })
+            .catch(() => {
+              const fallbackStep: FlowStep = selectedBranchRef.current
+                ? "menu"
+                : "branches";
+              setStep(fallbackStep);
+            });
+          return;
+        }
+        const fallbackStep: FlowStep = selectedBranchRef.current
+          ? "menu"
+          : "branches";
+        setStep(fallbackStep);
       }
     };
 
@@ -517,7 +553,7 @@ export function CanteenXApp() {
   }, [loadBranchMenuAndTables]);
 
   useEffect(() => {
-    if (step === "payment" && cart.length === 0) {
+    if (step === "payment" && (cart.length === 0 || !selectedBranch)) {
       const fallbackStep: FlowStep = selectedBranch ? "menu" : "branches";
       setPaymentError(null);
       setStep(fallbackStep);
@@ -525,8 +561,22 @@ export function CanteenXApp() {
         { cxStep: fallbackStep, branchId: selectedBranch?.id ?? null },
         buildStepUrl(fallbackStep, selectedBranch)
       );
+      return;
     }
-  }, [step, cart.length, selectedBranch, replaceCxHistory]);
+    if (step === "menu" && !selectedBranch) {
+      setStep("branches");
+      replaceCxHistory({ cxStep: "branches", branchId: null }, "/");
+      return;
+    }
+    if (step === "coupon" && !confirmedOrder) {
+      const fallbackStep: FlowStep = selectedBranch ? "menu" : "branches";
+      setStep(fallbackStep);
+      replaceCxHistory(
+        { cxStep: fallbackStep, branchId: selectedBranch?.id ?? null },
+        buildStepUrl(fallbackStep, selectedBranch)
+      );
+    }
+  }, [step, cart.length, selectedBranch, confirmedOrder, replaceCxHistory]);
 
   const syncLiveStorefront = useCallback(async (force = false) => {
     const activeUser = userRef.current;
@@ -1055,13 +1105,13 @@ export function CanteenXApp() {
     });
   }, [branchMenuItems, activeCategory, vegOnly, searchQuery]);
 
-  if (loadingInitial) {
+  if (loadingInitial || redirectingPortal) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FC]">
         <div className="flex flex-col items-center gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-3 border-[#F96D2F] border-t-transparent" />
           <p className="text-sm font-bold text-[#141728]">
-            Loading CanteenX...
+            {redirectingPortal ? "Opening your portal..." : "Loading CanteenX..."}
           </p>
         </div>
       </div>
@@ -1233,7 +1283,10 @@ export function CanteenXApp() {
       )}
 
       {/* 2. After Login -> Choose Your Canteen (NO Menu yet) */}
-      {step === "branches" && (
+      {(step === "branches" ||
+        (step === "menu" && !selectedBranch) ||
+        (step === "payment" && (!selectedBranch || cart.length === 0)) ||
+        (step === "coupon" && !confirmedOrder)) && (
         <BranchSelector
           branches={branches}
           selectedBranchId={selectedBranch?.id}

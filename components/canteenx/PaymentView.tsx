@@ -216,7 +216,22 @@ export function PaymentView({
     });
   }, []);
 
-  // Launch mobile UPI App directly when redirectingApp is set
+  const launchExternalDeepLink = useCallback((deepLink: string) => {
+    if (typeof document === "undefined") return;
+    try {
+      const anchor = document.createElement("a");
+      anchor.href = deepLink;
+      anchor.rel = "noopener noreferrer";
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch {
+      // Fallback: user can still tap the direct deep-link button
+    }
+  }, []);
+
+  // Launch mobile UPI App directly without unloading/blanking the active web tab
   useEffect(() => {
     if (!redirectingApp || !gatewaySession) return;
     const currentApp = redirectingApp;
@@ -234,15 +249,11 @@ export function PaymentView({
           platform
         );
         setIntentLaunched(true);
-        try {
-          window.location.assign(deepLink);
-        } catch {
-          // User can still tap the direct deep-link button
-        }
+        launchExternalDeepLink(deepLink);
       }
-    }, 350);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [redirectingApp, gatewaySession, platform]);
+  }, [redirectingApp, gatewaySession, platform, launchExternalDeepLink]);
 
   // Real-time 2s polling + focus/visibility re-check for Webhook / Razorpay authorization
   useEffect(() => {

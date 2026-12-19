@@ -72,6 +72,18 @@ const cafeteriaNavItems: NavItem[] = [
   { href: "/tables", label: "Tables", icon: Armchair, iconColor: "text-indigo-400" },
 ];
 
+const universityNavItems: NavItem[] = [
+  { href: "/university", label: "University Overview", icon: Building2, iconColor: "text-indigo-400" },
+];
+
+const departmentNavItems: NavItem[] = [
+  { href: "/department-portal", label: "Department Portal", icon: GraduationCap, iconColor: "text-indigo-400" },
+];
+
+const accountsNavItems: NavItem[] = [
+  { href: "/accounts", label: "Accounts & Ledger", icon: ReceiptIndianRupee, iconColor: "text-emerald-400" },
+];
+
 export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
   const [signingOut, setSigningOut] = useState(false);
@@ -114,7 +126,11 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     loadAuth(false);
     const onUpdated = () => loadAuth(true);
     window.addEventListener("canteen-updated", onUpdated);
-    return () => window.removeEventListener("canteen-updated", onUpdated);
+    window.addEventListener("canteen-auth-changed", onUpdated);
+    return () => {
+      window.removeEventListener("canteen-updated", onUpdated);
+      window.removeEventListener("canteen-auth-changed", onUpdated);
+    };
   }, []);
 
   const role = user?.role;
@@ -123,6 +139,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     role === "CANTEEN_MANAGER" || user?.accountType === "CANTEEN_MANAGER";
   const isCafeteria =
     role === "CAFETERIA_STAFF" || user?.accountType === "CAFETERIA_STAFF";
+  const isUniversity =
+    role === "UNIVERSITY" || user?.accountType === "UNIVERSITY";
+  const isDepartment =
+    role === "DEPARTMENT" || user?.accountType === "DEPARTMENT";
+  const isAccounts =
+    role === "ACCOUNTS" || user?.accountType === "ACCOUNTS";
 
   const navItems = !authLoaded
     ? []
@@ -132,6 +154,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     ? managerNavItems
     : isCafeteria
     ? cafeteriaNavItems
+    : isUniversity
+    ? universityNavItems
+    : isDepartment
+    ? departmentNavItems
+    : isAccounts
+    ? accountsNavItems
     : [];
 
   const homeHref = isAdmin
@@ -140,6 +168,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     ? "/menu"
     : isCafeteria
     ? "/kitchen"
+    : isUniversity
+    ? "/university"
+    : isDepartment
+    ? "/department-portal"
+    : isAccounts
+    ? "/accounts"
     : "/";
 
   const roleBadge = isManager
@@ -148,6 +182,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     ? "Kitchen"
     : isAdmin
     ? "Admin"
+    : isUniversity
+    ? "University"
+    : isDepartment
+    ? "Department"
+    : isAccounts
+    ? "Accounts"
     : "Portal";
 
   async function handleLogout() {

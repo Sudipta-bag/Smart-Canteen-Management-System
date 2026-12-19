@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Armchair,
@@ -54,37 +55,82 @@ interface DashboardData {
 }
 
 export default function DashboardPage() {
+  const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [authLoaded, setAuthLoaded] = useState(false);
 
   useEffect(() => {
-    fetchAuthSession().then((authJson) => {
-      if (authJson?.authenticated && authJson?.user) {
-        setUser(authJson.user);
-      }
-    });
+    let active = true;
+    let interval: ReturnType<typeof setInterval> | null = null;
 
     const loadDashboard = () => {
       fetch("/api/dashboard", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((dashJson) => {
-          if (dashJson) setData(dashJson);
+          if (active && dashJson) setData(dashJson);
         })
         .catch((err) => console.error("Dashboard load error:", err));
     };
 
-    loadDashboard();
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") loadDashboard();
-    }, 15_000);
-    return () => clearInterval(interval);
-  }, []);
+    fetchAuthSession(true)
+      .then((authJson) => {
+        if (!active) return;
+        const currentUser =
+          authJson?.authenticated && authJson?.user ? authJson.user : null;
+        setUser(currentUser);
+        setAuthLoaded(true);
+
+        if (!currentUser) {
+          router.replace("/");
+          return;
+        }
+        const role = currentUser.role || currentUser.accountType;
+        if (role === "CAFETERIA_STAFF") {
+          router.replace("/kitchen");
+          return;
+        }
+        if (role === "UNIVERSITY") {
+          router.replace("/university");
+          return;
+        }
+        if (role === "DEPARTMENT") {
+          router.replace("/department-portal");
+          return;
+        }
+        if (role === "ACCOUNTS") {
+          router.replace("/accounts");
+          return;
+        }
+        if (role !== "ADMIN" && role !== "CANTEEN_MANAGER") {
+          router.replace("/");
+          return;
+        }
+
+        loadDashboard();
+        interval = setInterval(() => {
+          if (document.visibilityState === "visible") loadDashboard();
+        }, 15_000);
+      })
+      .catch(() => {
+        if (active) {
+          setAuthLoaded(true);
+          router.replace("/");
+        }
+      });
+
+    return () => {
+      active = false;
+      if (interval) clearInterval(interval);
+    };
+  }, [router]);
 
   const isAdmin =
     user?.role === "ADMIN" || user?.accountType === "ADMIN";
   const isManager =
     user?.role === "CANTEEN_MANAGER" ||
     user?.accountType === "CANTEEN_MANAGER";
+  const canViewDashboard = isAdmin || isManager;
 
   return (
     <DashboardLayout
@@ -95,6 +141,22 @@ export default function DashboardPage() {
           : "Real-time overview across all campus canteen branches"
       }
     >
+      {!authLoaded || !canViewDashboard || !data ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {[1, 2, 3, 4].map((item) => (
+              <div
+                key={item}
+                className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white"
+              />
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white lg:col-span-7" />
+            <div className="h-72 animate-pulse rounded-2xl border border-slate-200 bg-white lg:col-span-5" />
+          </div>
+        </div>
+      ) : (
       <div className="space-y-6">
         {isAdmin && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -286,6 +348,7 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+      )}
     </DashboardLayout>
   );
 }
