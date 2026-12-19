@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   Armchair,
   BarChart3,
@@ -21,8 +21,16 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useHistoryOverlay } from "@/lib/useHistoryOverlay";
+import {
+  AuthSessionResponse,
+  fetchAuthSession,
+  getCachedValue,
+  invalidateClientCache,
+  updateCachedAuthSession,
+} from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
-import { UniversityLogo } from "@/components/canteenx/UniversityLogo";
+import { CanteenXLogo } from "@/components/canteenx/CanteenXLogo";
 
 interface SidebarProps {
   mobileOpen: boolean;
@@ -67,25 +75,33 @@ const cafeteriaNavItems: NavItem[] = [
 
 export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
-  const router = useRouter();
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [authLoaded, setAuthLoaded] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [user, setUser] = useState<SessionUser | null>(() => {
+    const cached = getCachedValue<AuthSessionResponse>("/api/auth/login");
+    return cached?.authenticated && cached?.user ? cached.user : null;
+  });
+  const [authLoaded, setAuthLoaded] = useState<boolean>(() => {
+    return getCachedValue<AuthSessionResponse>("/api/auth/login") !== null;
+  });
+  useHistoryOverlay(mobileOpen, onCloseMobile, "mobile-sidebar");
 
   useEffect(() => {
-    const loadAuth = () => {
-      fetch("/api/auth/login", { cache: "no-store" })
-        .then((r) => r.json())
+    const loadAuth = (forceFresh = false) => {
+      fetchAuthSession(forceFresh)
         .then((data) => {
           if (data?.authenticated && data?.user) {
             setUser(data.user);
+          } else {
+            setUser(null);
           }
         })
         .catch(() => {})
         .finally(() => setAuthLoaded(true));
     };
-    loadAuth();
-    window.addEventListener("canteen-updated", loadAuth);
-    return () => window.removeEventListener("canteen-updated", loadAuth);
+    loadAuth(false);
+    const onUpdated = () => loadAuth(true);
+    window.addEventListener("canteen-updated", onUpdated);
+    return () => window.removeEventListener("canteen-updated", onUpdated);
   }, []);
 
   const role = user?.role;
@@ -122,20 +138,32 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     : "Portal";
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.replace("/");
-    router.refresh();
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+      });
+    } catch {
+      // Proceed with client logout cleanup even if network hiccups
+    } finally {
+      updateCachedAuthSession(null);
+      invalidateClientCache();
+      setUser(null);
+      onCloseMobile();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("canteen-auth-changed"));
+        window.location.assign("/");
+      }
+    }
   }
 
   const content = (
     <div className="flex h-full flex-col bg-[#141728] text-white">
       <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
-        <Link href={homeHref} className="flex items-center gap-2.5 text-lg font-extrabold tracking-tight min-w-0">
-          <UniversityLogo variant="emblem" surface="dark" />
-          <span className="truncate">
-            <span className="text-[#F96D2F]">Canteen</span>
-            <span>X</span>
-          </span>
+        <Link href={homeHref} className="flex items-center gap-2 text-lg font-extrabold tracking-tight min-w-0">
+          <CanteenXLogo variant="full" surface="dark" size="md" />
           {authLoaded && (
             <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300 shrink-0">
               {roleBadge}
@@ -214,11 +242,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
         {user ? (
           <button
             type="button"
+            disabled={signingOut}
             onClick={handleLogout}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/20 px-3 py-2.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/30 cursor-pointer"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500/20 px-3 py-2.5 text-xs font-bold text-rose-200 transition hover:bg-rose-500/30 disabled:cursor-wait disabled:opacity-60 cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
-            <span>Sign Out</span>
+            <span>{signingOut ? "Signing Out..." : "Sign Out"}</span>
           </button>
         ) : (
           <Link
@@ -235,7 +264,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
 
   return (
     <>
-      <aside className="hidden h-full w-64 shrink-0 overflow-hidden lg:block">
+      <aside className="hidden h-full w-64 shrink-0 overflow-hidden lg:block print:hidden">
         {content}
       </aside>
 

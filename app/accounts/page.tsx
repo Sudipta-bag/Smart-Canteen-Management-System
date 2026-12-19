@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  clearActionError,
+  readApiError,
+  reportActionError,
+} from "@/lib/actionFeedback";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -16,7 +21,9 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { Select } from "@/components/ui/Select";
 import { OrderDTO, PaymentMethod } from "@/types/order";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 interface WalletAccount {
@@ -67,11 +74,10 @@ export default function AccountsPortalPage() {
 
   const loadAccounts = useCallback(async () => {
     try {
-      const [authRes, accRes] = await Promise.all([
-        fetch("/api/auth/login", { cache: "no-store" }),
+      const [authJson, accRes] = await Promise.all([
+        fetchAuthSession(),
         fetch("/api/accounts", { cache: "no-store" }),
       ]);
-      const authJson = await authRes.json();
       if (authJson?.authenticated && authJson?.user) {
         setUser(authJson.user);
       }
@@ -123,12 +129,19 @@ export default function AccountsPortalPage() {
   async function handleSettle(orderId: string) {
     setSettlingId(orderId);
     try {
-      await fetch("/api/billing", {
+      const res = await fetch("/api/billing", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, paymentMethod: settleMethod }),
       });
+      if (!res.ok) {
+        reportActionError(await readApiError(res, "Unable to settle invoice."));
+        return;
+      }
+      clearActionError();
       await loadAccounts();
+    } catch {
+      reportActionError("Network error while settling invoice.");
     } finally {
       setSettlingId(null);
     }
@@ -276,16 +289,19 @@ export default function AccountsPortalPage() {
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-bold text-slate-500">Settle via:</span>
-                <select
-                  value={settleMethod}
-                  onChange={(e) =>
-                    setSettleMethod(e.target.value as PaymentMethod)
-                  }
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-[#141728]"
-                >
-                  <option value="CASH">CASH</option>
-                  <option value="UPI">UPI</option>
-                </select>
+                <div className="w-[105px]">
+                  <Select
+                    value={settleMethod}
+                    onChange={(e) =>
+                      setSettleMethod(e.target.value as PaymentMethod)
+                    }
+                    className="h-8 rounded-lg px-2 text-xs"
+                  >
+                    <option value="CASH">CASH</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CARD">CARD</option>
+                  </Select>
+                </div>
               </div>
             </div>
             <div className="overflow-x-auto">
@@ -322,14 +338,22 @@ export default function AccountsPortalPage() {
                       <td className="px-4 py-3">
                         <Badge
                           variant={
-                            o.paymentStatus === "PAID" ? "success" : "warning"
+                            o.paymentStatus === "PAID"
+                              ? "success"
+                              : o.paymentStatus === "REFUNDED"
+                              ? "info"
+                              : o.status === "CANCELLED"
+                              ? "danger"
+                              : "warning"
                           }
                         >
-                          {o.paymentStatus}
+                          {o.status === "CANCELLED" && o.paymentStatus === "UNPAID"
+                            ? "CANCELLED"
+                            : o.paymentStatus}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {o.paymentStatus === "UNPAID" ? (
+                        {o.paymentStatus === "UNPAID" && o.status !== "CANCELLED" ? (
                           <Button
                             size="sm"
                             isLoading={settlingId === o.id}
@@ -338,8 +362,20 @@ export default function AccountsPortalPage() {
                             Mark Paid
                           </Button>
                         ) : (
-                          <span className="text-[11px] font-semibold text-emerald-600">
-                            {o.paymentMethod || "PAID"}
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              o.paymentStatus === "PAID"
+                                ? "text-emerald-600"
+                                : o.paymentStatus === "REFUNDED"
+                                ? "text-sky-600"
+                                : "text-slate-400"
+                            }`}
+                          >
+                            {o.paymentStatus === "PAID"
+                              ? o.paymentMethod || "PAID"
+                              : o.paymentStatus === "REFUNDED"
+                              ? "REFUNDED"
+                              : "VOID"}
                           </span>
                         )}
                       </td>

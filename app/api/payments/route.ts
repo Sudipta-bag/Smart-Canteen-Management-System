@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { coalesceIdempotentRequest } from "@/lib/idempotency";
 import {
   cancelPaymentTransaction,
   initiateUpiPayment,
+  verifyRazorpayPaymentSignature,
 } from "@/services/orderService";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +33,11 @@ export async function GET(req: NextRequest) {
           { status: 404 }
         );
       }
-      return NextResponse.json({ transaction: tx });
+      return NextResponse.json({
+        transaction: tx,
+        expiresAt: new Date(tx.createdAt.getTime() + 5 * 60 * 1000).toISOString(),
+        serverTime: new Date().toISOString(),
+      });
     }
 
     const transactions = await prisma.paymentTransaction.findMany({
@@ -77,17 +83,49 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "initiate") {
-      const paymentSession = await initiateUpiPayment({
-        branchId: body?.branchId || undefined,
-        customerId: session.customerId,
-        tableId: body?.tableId || undefined,
-        orderType: body?.orderType || "TAKEAWAY",
-        upiApp: typeof body?.upiApp === "string" ? body.upiApp : "Navi",
-        upiId: typeof body?.upiId === "string" ? body.upiId : undefined,
-        items: body?.items,
-      });
+      const rawIdem =
+        (typeof body?.idempotencyKey === "string" && body.idempotencyKey.trim()) ||
+        req.headers.get("x-idempotency-key")?.trim() ||
+        undefined;
+
+      const paymentSession = await coalesceIdempotentRequest(
+        rawIdem ? `payinit:${session.customerId}:${rawIdem}` : null,
+        () =>
+          initiateUpiPayment({
+            branchId: body?.branchId || undefined,
+            customerId: session.customerId,
+            tableId: body?.tableId || undefined,
+            orderType: body?.orderType || "TAKEAWAY",
+            upiApp: typeof body?.upiApp === "string" ? body.upiApp : "Navi",
+            upiId: typeof body?.upiId === "string" ? body.upiId : undefined,
+            items: body?.items,
+          }),
+        10_000
+      );
 
       return NextResponse.json({ payment: paymentSession }, { status: 201 });
+    }
+
+    if (action === "verify_razorpay") {
+      if (
+        !body?.gatewayOrderId ||
+        !body?.razorpayOrderId ||
+        !body?.razorpayPaymentId ||
+        !body?.razorpaySignature
+      ) {
+        return NextResponse.json(
+          { error: "Incomplete Razorpay verification payload." },
+          { status: 400 }
+        );
+      }
+      const verified = await verifyRazorpayPaymentSignature({
+        gatewayOrderId: String(body.gatewayOrderId),
+        razorpayOrderId: String(body.razorpayOrderId),
+        razorpayPaymentId: String(body.razorpayPaymentId),
+        razorpaySignature: String(body.razorpaySignature),
+        customerId: session.customerId,
+      });
+      return NextResponse.json({ ok: true, transaction: verified });
     }
 
     return NextResponse.json({ error: "Unsupported payment action." }, { status: 400 });

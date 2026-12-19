@@ -12,5 +12,11 @@ export interface InventoryDTO {
   supplier?: string | null;
   status: InventoryStatus;
   branchId?: string | null;
+  menuItemId?: string | null;
+  menuItem?: {
+    id: string;
+    name: string;
+  } | null;
   lastRestocked?: string | null;
+  updatedAt?: string;
 }

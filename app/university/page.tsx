@@ -16,6 +16,7 @@ import { SalesChart } from "@/components/dashboard/SalesChart";
 import { PopularItems } from "@/components/dashboard/PopularItems";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 interface UniversityData {
@@ -63,7 +64,7 @@ export default function UniversityPortalPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/auth/login", { cache: "no-store" }).then((r) => r.json()),
+      fetchAuthSession(),
       fetch("/api/university/overview", { cache: "no-store" }).then((r) =>
         r.ok ? r.json() : null
       ),

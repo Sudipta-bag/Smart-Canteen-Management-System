@@ -1,6 +1,14 @@
 import crypto from "crypto";
 import { OrderStatus, OrderType, PaymentMethod } from "@prisma/client";
-import { prisma } from "@/lib/db";
+import {
+  generateCouponToken,
+  generateGatewayOrderId,
+  generateTxRef,
+  generateUniqueOrderNumber,
+  prisma,
+  runWithDbRetry,
+  runWriteTransaction,
+} from "@/lib/db";
 import { computeBranchStatus } from "@/lib/istTime";
 import { getSystemSettings } from "@/services/settingsService";
 
@@ -37,7 +45,7 @@ export interface InitiateUpiPaymentInput {
 
 const UPI_ID_REGEX = /^[\w.-]{2,}@[a-zA-Z]{2,}$/;
 
-const ORDER_DETAIL_INCLUDE = {
+export const ORDER_DETAIL_INCLUDE = {
   branch: { select: { id: true, name: true, location: true } },
   table: { select: { id: true, tableNumber: true, label: true } },
   customer: {
@@ -88,10 +96,11 @@ const ORDER_DETAIL_INCLUDE = {
   },
 } as const;
 
-async function calculateAndValidateOrderDraft(input: {
+export async function calculateAndValidateOrderDraft(input: {
   branchId?: string;
   tableId?: string;
   orderType?: OrderType;
+  skipHoursCheck?: boolean;
   items: Array<{ menuItemId: string; quantity: number; notes?: string }>;
 }) {
   if (!input.items || input.items.length === 0) {
@@ -110,6 +119,10 @@ async function calculateAndValidateOrderDraft(input: {
   let packagingFee = 0;
   let branchName = "CanteenX Campus";
   let branchSlug = "campus";
+  let branchAllowUpiPayment = true;
+  let branchAllowCashPayment = true;
+  let branchMerchantUpiId: string | null = null;
+  let branchMerchantPayeeName: string | null = null;
   const orderType = input.orderType ?? "TAKEAWAY";
 
   if (input.branchId) {
@@ -120,7 +133,7 @@ async function calculateAndValidateOrderDraft(input: {
       throw new Error("Selected canteen branch not found.");
     }
     const istStatus = computeBranchStatus(branch);
-    if (!istStatus.isOpen) {
+    if (!input.skipHoursCheck && !istStatus.isOpen) {
       throw new Error(
         `${branch.name} is currently closed (${istStatus.openHours} IST).`
       );
@@ -136,6 +149,10 @@ async function calculateAndValidateOrderDraft(input: {
       orderType === "TAKEAWAY" ? Math.max(0, branch.packagingCharge) : 0;
     branchName = branch.name;
     branchSlug = branch.slug;
+    branchAllowUpiPayment = branch.allowUpiPayment;
+    branchAllowCashPayment = branch.allowCashPayment;
+    branchMerchantUpiId = branch.merchantUpiId ?? null;
+    branchMerchantPayeeName = branch.merchantPayeeName ?? null;
   }
 
   const menuIds = input.items.map((i) => i.menuItemId);
@@ -191,6 +208,10 @@ async function calculateAndValidateOrderDraft(input: {
     orderType,
     branchName,
     branchSlug,
+    branchAllowUpiPayment,
+    branchAllowCashPayment,
+    branchMerchantUpiId,
+    branchMerchantPayeeName,
     subtotal,
     tax,
     packagingFee: Math.round(packagingFee),
@@ -210,8 +231,18 @@ const APP_UPI_ACCOUNTS: Record<string, { pa: string; pn: string }> = {
 function resolveUpiAccountForApp(
   upiApp: string,
   configuredVpa: string,
-  configuredPayee: string
+  configuredPayee: string,
+  branchVpa?: string | null,
+  branchPayee?: string | null,
+  branchName?: string
 ): { pa: string; pn: string } {
+  if (branchVpa && branchVpa.trim()) {
+    return {
+      pa: branchVpa.trim(),
+      pn: branchPayee?.trim() || branchName || configuredPayee || "CanteenX",
+    };
+  }
+
   const mapped = APP_UPI_ACCOUNTS[upiApp];
   if (mapped) return mapped;
 
@@ -231,43 +262,95 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
   if (!sysSettings.allowUpiPayment) {
     throw new Error("UPI online payments are currently disabled by administration.");
   }
+  if (!draft.branchAllowUpiPayment) {
+    throw new Error(`UPI online payments are disabled at ${draft.branchName}.`);
+  }
   const trimmedUpiId = input.upiId?.trim() || "";
   if (trimmedUpiId && !UPI_ID_REGEX.test(trimmedUpiId)) {
     throw new Error("Invalid UPI ID format (expected format: name@bank).");
   }
 
   const upiApp = input.upiApp?.trim() || "Navi";
-  const gatewayOrderId = `PAY-${crypto.randomInt(100000, 999999)}-${crypto
-    .randomBytes(2)
-    .toString("hex")
-    .toUpperCase()}`;
+  const gatewayOrderId = generateGatewayOrderId("PAY");
   const { pa: merchantVpa, pn: payeeName } = resolveUpiAccountForApp(
     upiApp,
     sysSettings.merchantUpiId,
-    sysSettings.merchantPayeeName
+    sysSettings.merchantPayeeName,
+    draft.branchMerchantUpiId,
+    draft.branchMerchantPayeeName,
+    draft.branchName
   );
   const upiQuery = [
     `pa=${merchantVpa}`,
     `pn=${encodeURIComponent(payeeName)}`,
+    `tr=${encodeURIComponent(gatewayOrderId)}`,
     `am=${draft.totalAmount.toFixed(2)}`,
     `cu=INR`,
     `tn=${encodeURIComponent(`Order at ${draft.branchName}`.slice(0, 50))}`,
   ].join("&");
   const upiUri = `upi://pay?${upiQuery}`;
 
-  const txRow = await prisma.paymentTransaction.create({
-    data: {
-      gatewayOrderId,
-      branchId: input.branchId || null,
-      customerId: input.customerId,
-      amount: draft.totalAmount,
-      method: "UPI",
-      upiApp,
-      upiId: trimmedUpiId || null,
-      upiUri,
-      status: "INITIATED",
-    },
-  });
+  let razorpayConfig: {
+    keyId: string;
+    orderId: string;
+    amountPaise: number;
+  } | null = null;
+
+  const rzpKeyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const rzpKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (rzpKeyId && rzpKeySecret) {
+    const amountPaise = Math.round(draft.totalAmount * 100);
+    const authHeader = Buffer.from(`${rzpKeyId}:${rzpKeySecret}`).toString("base64");
+    const rzpRes = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: "INR",
+        receipt: gatewayOrderId,
+        notes: {
+          gatewayOrderId,
+          customerId: input.customerId,
+          branchId: input.branchId || "campus",
+          upiApp,
+        },
+      }),
+    });
+    if (rzpRes.ok) {
+      const rzpOrder = await rzpRes.json();
+      if (rzpOrder?.id) {
+        razorpayConfig = {
+          keyId: rzpKeyId,
+          orderId: String(rzpOrder.id),
+          amountPaise,
+        };
+      }
+    } else {
+      const errText = await rzpRes.text().catch(() => "");
+      throw new Error(
+        `Payment gateway order creation failed (${rzpRes.status}): ${errText || "Check Razorpay credentials."}`
+      );
+    }
+  }
+
+  const txRow = await runWithDbRetry(() =>
+    prisma.paymentTransaction.create({
+      data: {
+        gatewayOrderId,
+        branchId: input.branchId || null,
+        customerId: input.customerId,
+        amount: draft.totalAmount,
+        method: "UPI",
+        upiApp,
+        upiId: trimmedUpiId || null,
+        upiUri,
+        status: "INITIATED",
+      },
+    })
+  );
 
   return {
     gatewayOrderId: txRow.gatewayOrderId,
@@ -281,8 +364,92 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
     upiApp,
     upiId: trimmedUpiId || null,
     upiUri,
+    mode: trimmedUpiId ? ("COLLECT" as const) : ("INTENT_QR" as const),
+    expiresAt: new Date(txRow.createdAt.getTime() + 5 * 60 * 1000).toISOString(),
+    razorpay: razorpayConfig,
     status: txRow.status,
   };
+}
+
+export async function authorizePaymentTransaction(input: {
+  gatewayOrderId: string;
+  transactionRef?: string;
+  upiApp?: string;
+  upiId?: string;
+}) {
+  return runWriteTransaction(async (tx) => {
+      const existing = await tx.paymentTransaction.findUnique({
+        where: { gatewayOrderId: input.gatewayOrderId },
+      });
+      if (!existing) {
+        throw new Error("Payment transaction not found.");
+      }
+      if (existing.status === "VERIFIED" || existing.status === "AUTHORIZED") {
+        return existing;
+      }
+      if (existing.status === "CANCELLED" || existing.status === "FAILED") {
+        throw new Error(`Payment transaction is ${existing.status}.`);
+      }
+
+      await tx.paymentTransaction.updateMany({
+        where: {
+          gatewayOrderId: input.gatewayOrderId,
+          status: "INITIATED",
+        },
+        data: {
+          status: "AUTHORIZED",
+          ...(input.transactionRef ? { transactionRef: input.transactionRef } : {}),
+          ...(input.upiApp ? { upiApp: input.upiApp } : {}),
+          ...(input.upiId ? { upiId: input.upiId } : {}),
+        },
+      });
+
+      return tx.paymentTransaction.findUniqueOrThrow({
+        where: { gatewayOrderId: input.gatewayOrderId },
+      });
+  });
+}
+
+export async function verifyRazorpayPaymentSignature(input: {
+  gatewayOrderId: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  razorpaySignature: string;
+  customerId: string;
+}) {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keySecret) {
+    throw new Error("Razorpay secret is not configured on the server.");
+  }
+
+  const tx = await prisma.paymentTransaction.findFirst({
+    where: {
+      gatewayOrderId: input.gatewayOrderId,
+      customerId: input.customerId,
+    },
+  });
+  if (!tx) {
+    throw new Error("Payment session not found.");
+  }
+
+  const expected = crypto
+    .createHmac("sha256", keySecret)
+    .update(`${input.razorpayOrderId}|${input.razorpayPaymentId}`)
+    .digest("hex");
+
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const actualBuf = Buffer.from(input.razorpaySignature.trim(), "utf8");
+  if (
+    expectedBuf.length !== actualBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, actualBuf)
+  ) {
+    throw new Error("Invalid Razorpay payment signature.");
+  }
+
+  return authorizePaymentTransaction({
+    gatewayOrderId: input.gatewayOrderId,
+    transactionRef: input.razorpayPaymentId,
+  });
 }
 
 export async function cancelPaymentTransaction(
@@ -303,6 +470,7 @@ export async function getOrders(filters?: {
   customerId?: string;
   branchId?: string;
   status?: OrderStatus;
+  limit?: number;
 }) {
   return prisma.order.findMany({
     where: {
@@ -311,6 +479,7 @@ export async function getOrders(filters?: {
       ...(filters?.status ? { status: filters.status } : {}),
     },
     orderBy: { createdAt: "desc" },
+    take: Math.min(Math.max(filters?.limit ?? 250, 1), 1000),
     include: ORDER_DETAIL_INCLUDE,
   });
 }
@@ -321,11 +490,19 @@ export async function createOrder(input: CreateOrderInput) {
     calculateAndValidateOrderDraft(input),
   ]);
 
-  if (input.paymentMethod === "UPI" && !sysSettings.allowUpiPayment) {
-    throw new Error("UPI online payments are currently disabled by administration.");
+  if (input.paymentMethod === "UPI" && (!sysSettings.allowUpiPayment || !draft.branchAllowUpiPayment)) {
+    throw new Error(
+      !sysSettings.allowUpiPayment
+        ? "UPI online payments are currently disabled by administration."
+        : `UPI online payments are disabled at ${draft.branchName}.`
+    );
   }
-  if (input.paymentMethod === "CASH" && !sysSettings.allowCashPayment) {
-    throw new Error("Cash at Counter payments are currently disabled by administration.");
+  if (input.paymentMethod === "CASH" && (!sysSettings.allowCashPayment || !draft.branchAllowCashPayment)) {
+    throw new Error(
+      !sysSettings.allowCashPayment
+        ? "Cash at Counter payments are currently disabled by administration."
+        : `Cash at Counter payments are disabled at ${draft.branchName}.`
+    );
   }
 
   const trimmedUpiId = input.upiId?.trim() || "";
@@ -337,13 +514,6 @@ export async function createOrder(input: CreateOrderInput) {
     throw new Error("Invalid UPI ID format (expected format: name@bank).");
   }
 
-  const randomCode = crypto.randomInt(100000, 999999);
-  const orderNumber = `ORD-${randomCode}`;
-  const couponToken = `CX-${randomCode}-${crypto
-    .randomBytes(3)
-    .toString("hex")
-    .toUpperCase()}`;
-
   const paymentStatus = input.paymentMethod === "CASH" ? "UNPAID" : "PAID";
   const paymentNoteTag =
     input.paymentMethod === "UPI" && (input.upiApp || trimmedUpiId)
@@ -353,117 +523,119 @@ export async function createOrder(input: CreateOrderInput) {
     .filter(Boolean)
     .join(" ");
 
-  return prisma.$transaction(async (tx) => {
-    if (input.customerId) {
-      await tx.customer.update({
-        where: { id: input.customerId },
+  return runWriteTransaction(async (tx) => {
+    const orderNumber = generateUniqueOrderNumber();
+    const couponToken = generateCouponToken(draft.branchSlug);
+
+      if (input.customerId) {
+        await tx.customer.update({
+          where: { id: input.customerId },
+          data: {
+            loyaltyPoints: {
+              increment: Math.max(5, Math.floor(draft.totalAmount / 20)),
+            },
+          },
+        });
+      }
+
+      if (draft.assignedTableId) {
+        const occupied = await tx.table.updateMany({
+          where: { id: draft.assignedTableId, status: "AVAILABLE" },
+          data: { status: "OCCUPIED" },
+        });
+        if (occupied.count === 0) {
+          throw new Error(
+            "Selected table is no longer available. Please pick another table."
+          );
+        }
+      }
+
+      let verifiedGatewayRowId: string | null = null;
+      let verifiedApp = input.upiApp?.trim() || "UPI";
+      let verifiedUpiId = trimmedUpiId || null;
+      let existingGatewayRef: string | null = null;
+
+      if (input.paymentMethod === "UPI" && input.gatewayOrderId) {
+        const gw = await tx.paymentTransaction.findUnique({
+          where: { gatewayOrderId: input.gatewayOrderId },
+        });
+        if (!gw) {
+          throw new Error("Payment session not found. Please retry payment.");
+        }
+        if (input.customerId && gw.customerId && gw.customerId !== input.customerId) {
+          throw new Error("Payment session belongs to another user.");
+        }
+        if ((gw.status !== "INITIATED" && gw.status !== "AUTHORIZED") || gw.orderId) {
+          throw new Error("This payment session has already been processed or expired.");
+        }
+        if (Math.abs(gw.amount - draft.totalAmount) > 0.5) {
+          throw new Error(
+            "Cart total changed during payment. Please re-initiate UPI payment."
+          );
+        }
+        verifiedGatewayRowId = gw.id;
+        verifiedApp = gw.upiApp || verifiedApp;
+        verifiedUpiId = gw.upiId || verifiedUpiId;
+        existingGatewayRef = gw.transactionRef || null;
+      }
+
+      const created = await tx.order.create({
         data: {
-          loyaltyPoints: {
-            increment: Math.max(5, Math.floor(draft.totalAmount / 20)),
+          orderNumber,
+          couponToken,
+          status: "PREPARING",
+          orderType: draft.orderType,
+          paymentStatus,
+          paymentMethod: input.paymentMethod,
+          subtotal: draft.subtotal,
+          tax: draft.tax,
+          discount: 0,
+          totalAmount: draft.totalAmount,
+          notes: combinedNotes || null,
+          branchId: input.branchId || null,
+          tableId: draft.assignedTableId || null,
+          customerId: input.customerId || null,
+          items: {
+            create: draft.normalizedItems,
           },
         },
       });
-    }
 
-    if (draft.assignedTableId) {
-      const occupied = await tx.table.updateMany({
-        where: { id: draft.assignedTableId, status: "AVAILABLE" },
-        data: { status: "OCCUPIED" },
+      const txRef = existingGatewayRef || generateTxRef("UTR");
+
+      if (verifiedGatewayRowId) {
+        const linked = await tx.paymentTransaction.updateMany({
+          where: { id: verifiedGatewayRowId, orderId: null },
+          data: {
+            orderId: created.id,
+            transactionRef: txRef,
+            status: "VERIFIED",
+          },
+        });
+        if (linked.count === 0) {
+          throw new Error("This payment session has already been processed.");
+        }
+      } else {
+        await tx.paymentTransaction.create({
+          data: {
+            gatewayOrderId: generateGatewayOrderId("PAY"),
+            transactionRef: input.paymentMethod === "UPI" ? txRef : null,
+            orderId: created.id,
+            branchId: input.branchId || null,
+            customerId: input.customerId || null,
+            amount: draft.totalAmount,
+            method: input.paymentMethod,
+            upiApp: input.paymentMethod === "UPI" ? verifiedApp : null,
+            upiId: input.paymentMethod === "UPI" ? verifiedUpiId : null,
+            status: input.paymentMethod === "CASH" ? "CASH_PENDING" : "VERIFIED",
+          },
+        });
+      }
+
+      return tx.order.findUniqueOrThrow({
+        where: { id: created.id },
+        include: ORDER_DETAIL_INCLUDE,
       });
-      if (occupied.count === 0) {
-        throw new Error(
-          "Selected table is no longer available. Please pick another table."
-        );
-      }
-    }
-
-    let verifiedGatewayRowId: string | null = null;
-    let verifiedApp = input.upiApp?.trim() || "UPI";
-    let verifiedUpiId = trimmedUpiId || null;
-
-    if (input.paymentMethod === "UPI" && input.gatewayOrderId) {
-      const gw = await tx.paymentTransaction.findUnique({
-        where: { gatewayOrderId: input.gatewayOrderId },
-      });
-      if (!gw) {
-        throw new Error("Payment session not found. Please retry payment.");
-      }
-      if (input.customerId && gw.customerId && gw.customerId !== input.customerId) {
-        throw new Error("Payment session belongs to another user.");
-      }
-      if (gw.status !== "INITIATED" || gw.orderId) {
-        throw new Error("This payment session has already been processed or expired.");
-      }
-      if (Math.abs(gw.amount - draft.totalAmount) > 0.5) {
-        throw new Error(
-          "Cart total changed during payment. Please re-initiate UPI payment."
-        );
-      }
-      verifiedGatewayRowId = gw.id;
-      verifiedApp = gw.upiApp || verifiedApp;
-      verifiedUpiId = gw.upiId || verifiedUpiId;
-    }
-
-    const created = await tx.order.create({
-      data: {
-        orderNumber,
-        couponToken,
-        status: "PREPARING",
-        orderType: draft.orderType,
-        paymentStatus,
-        paymentMethod: input.paymentMethod,
-        subtotal: draft.subtotal,
-        tax: draft.tax,
-        discount: 0,
-        totalAmount: draft.totalAmount,
-        notes: combinedNotes || null,
-        branchId: input.branchId || null,
-        tableId: draft.assignedTableId || null,
-        customerId: input.customerId || null,
-        items: {
-          create: draft.normalizedItems,
-        },
-      },
-    });
-
-    const txRef = `UTR${Date.now().toString().slice(-6)}${crypto.randomInt(
-      100000,
-      999999
-    )}`;
-
-    if (verifiedGatewayRowId) {
-      await tx.paymentTransaction.update({
-        where: { id: verifiedGatewayRowId },
-        data: {
-          orderId: created.id,
-          transactionRef: txRef,
-          status: "VERIFIED",
-        },
-      });
-    } else {
-      await tx.paymentTransaction.create({
-        data: {
-          gatewayOrderId: `PAY-${randomCode}-${crypto
-            .randomBytes(2)
-            .toString("hex")
-            .toUpperCase()}`,
-          transactionRef: input.paymentMethod === "UPI" ? txRef : null,
-          orderId: created.id,
-          branchId: input.branchId || null,
-          customerId: input.customerId || null,
-          amount: draft.totalAmount,
-          method: input.paymentMethod,
-          upiApp: input.paymentMethod === "UPI" ? verifiedApp : null,
-          upiId: input.paymentMethod === "UPI" ? verifiedUpiId : null,
-          status: input.paymentMethod === "CASH" ? "CASH_PENDING" : "VERIFIED",
-        },
-      });
-    }
-
-    return tx.order.findUniqueOrThrow({
-      where: { id: created.id },
-      include: ORDER_DETAIL_INCLUDE,
-    });
   });
 }
 
@@ -472,23 +644,62 @@ export async function getOrderById(orderId: string) {
 }
 
 export async function updateOrderStatus(orderId: string, status: OrderStatus) {
-  return prisma.$transaction(async (tx) => {
-    const updated = await tx.order.update({
-      where: { id: orderId },
-      data: { status },
-      include: ORDER_DETAIL_INCLUDE,
-    });
-
-    if (
-      updated.tableId &&
-      (status === "COMPLETED" || status === "CANCELLED")
-    ) {
-      await tx.table.update({
-        where: { id: updated.tableId },
-        data: { status: "AVAILABLE" },
+  return runWriteTransaction(async (tx) => {
+      const existing = await tx.order.findUnique({
+        where: { id: orderId },
+        select: { id: true, status: true, paymentStatus: true, tableId: true },
       });
-    }
+      if (!existing) {
+        throw new Error("Order not found.");
+      }
+      if (status === "COMPLETED" && existing.paymentStatus === "UNPAID") {
+        throw new Error(
+          "Collect payment at counter before marking this order COMPLETED."
+        );
+      }
 
-    return updated;
+      const nextPaymentStatus =
+        status === "CANCELLED" && existing.paymentStatus === "PAID"
+          ? "REFUNDED"
+          : existing.paymentStatus;
+
+      const updated = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          status,
+          ...(nextPaymentStatus !== existing.paymentStatus
+            ? { paymentStatus: nextPaymentStatus }
+            : {}),
+        },
+        include: ORDER_DETAIL_INCLUDE,
+      });
+
+      if (status === "CANCELLED" && existing.paymentStatus === "PAID") {
+        await tx.paymentTransaction.updateMany({
+          where: { orderId },
+          data: { status: "REFUNDED" },
+        });
+      }
+
+      if (
+        updated.tableId &&
+        (status === "COMPLETED" || status === "CANCELLED")
+      ) {
+        const otherActive = await tx.order.count({
+          where: {
+            tableId: updated.tableId,
+            id: { not: orderId },
+            status: { in: ["PENDING", "PREPARING", "READY", "SERVED"] },
+          },
+        });
+        if (otherActive === 0) {
+          await tx.table.update({
+            where: { id: updated.tableId },
+            data: { status: "AVAILABLE" },
+          });
+        }
+      }
+
+      return updated;
   });
 }

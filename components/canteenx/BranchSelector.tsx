@@ -45,7 +45,7 @@ export function BranchSelector({
   };
 
   return (
-    <div className={compactHeader ? "" : "mx-auto max-w-7xl px-4 py-8 sm:px-6"}>
+    <div className={compactHeader ? "" : "mx-auto max-w-7xl 2xl:max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8"}>
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <h2 className="flex items-center gap-2 text-xl sm:text-2xl font-extrabold tracking-tight text-[#141728]">
@@ -82,7 +82,7 @@ export function BranchSelector({
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-6 grid grid-cols-1 gap-4 sm:gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {filtered.map((branch) => {
           const isSelected = selectedBranchId === branch.id;
           const bgClass = branch.isOpen
@@ -124,6 +124,7 @@ export function BranchSelector({
                     <img
                       src={branch.image}
                       alt={branch.name}
+                      decoding="async"
                       className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 ${
                         !branch.isOpen ? "grayscale opacity-60" : ""
                       }`}

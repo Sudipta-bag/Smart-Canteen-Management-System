@@ -17,6 +17,8 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { UpiRecommendationAdmin } from "@/components/settings/UpiRecommendationAdmin";
+import { invalidateClientCache } from "@/lib/clientCache";
 
 interface SettingsPayload {
   platformName: string;
@@ -145,6 +147,7 @@ export function AdminSystemSettings() {
         setSysError(data.error || "Unable to save system settings.");
         return;
       }
+      invalidateClientCache("/api/settings");
       setSysMessage(
         "System settings saved and applied live across all campus portals."
       );
@@ -557,6 +560,9 @@ export function AdminSystemSettings() {
           </div>
         </Card>
       </form>
+
+      {/* Card 5: Dynamic UPI Recommendation & Monthly Campaign Manager */}
+      <UpiRecommendationAdmin />
     </div>
   );
 }

@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { BranchIllustration } from "@/components/menu/FoodArtwork";
 import { computeBranchStatus, getCurrentIstInfo } from "@/lib/istTime";
+import { fetchAuthSession, invalidateClientCache } from "@/lib/clientCache";
 import { BranchDTO } from "@/types/menu";
 import { SessionUser } from "@/types/user";
 
@@ -45,6 +46,10 @@ export default function SettingsPage() {
 
   const [acceptDineIn, setAcceptDineIn] = useState(true);
   const [acceptTakeaway, setAcceptTakeaway] = useState(true);
+  const [allowUpiPayment, setAllowUpiPayment] = useState(true);
+  const [allowCashPayment, setAllowCashPayment] = useState(true);
+  const [merchantUpiId, setMerchantUpiId] = useState("");
+  const [merchantPayeeName, setMerchantPayeeName] = useState("");
   const [gstPercent, setGstPercent] = useState("5");
   const [packagingCharge, setPackagingCharge] = useState("0");
 
@@ -75,6 +80,10 @@ export default function SettingsPage() {
     setManualIsOpen(b.manualIsOpen ?? b.isOpen);
     setAcceptDineIn(b.acceptDineIn ?? true);
     setAcceptTakeaway(b.acceptTakeaway ?? true);
+    setAllowUpiPayment(b.allowUpiPayment ?? true);
+    setAllowCashPayment(b.allowCashPayment ?? true);
+    setMerchantUpiId(b.merchantUpiId || "");
+    setMerchantPayeeName(b.merchantPayeeName || "");
     setGstPercent(String(b.gstPercent ?? 5));
     setPackagingCharge(String(b.packagingCharge ?? 0));
     const cafStaff = b.managers?.[0];
@@ -86,8 +95,7 @@ export default function SettingsPage() {
   useEffect(() => {
     async function load() {
       try {
-        const authRes = await fetch("/api/auth/login", { cache: "no-store" });
-        const authData = await authRes.json();
+        const authData = await fetchAuthSession();
         const loggedUser: SessionUser | null =
           authData?.authenticated && authData?.user ? authData.user : null;
         setUser(loggedUser);
@@ -155,6 +163,7 @@ export default function SettingsPage() {
       } else {
         setImage(uploadData.url);
       }
+      invalidateClientCache("/api/branches");
       setMessage("Canteen photo updated successfully!");
       window.dispatchEvent(new Event("canteen-updated"));
     } catch {
@@ -182,7 +191,9 @@ export default function SettingsPage() {
         return;
       }
       if (data.branch) populateForm(data.branch);
+      invalidateClientCache("/api/branches");
       setMessage("Canteen photo removed.");
+      window.dispatchEvent(new Event("canteen-updated"));
     } finally {
       setUploadingPhoto(false);
     }
@@ -213,6 +224,10 @@ export default function SettingsPage() {
           isOpen: manualIsOpen,
           acceptDineIn,
           acceptTakeaway,
+          allowUpiPayment,
+          allowCashPayment,
+          merchantUpiId: merchantUpiId.trim() || null,
+          merchantPayeeName: merchantPayeeName.trim() || null,
           gstPercent: Number(gstPercent),
           packagingCharge: Number(packagingCharge),
           ...(cafeteriaEmail.trim()
@@ -232,6 +247,8 @@ export default function SettingsPage() {
       if (data.branch) {
         populateForm(data.branch);
       }
+      invalidateClientCache("/api/branches");
+      await fetchAuthSession(true);
       setMessage("All canteen settings saved and live on the storefront!");
       window.dispatchEvent(new Event("canteen-updated"));
     } catch {
@@ -413,29 +430,26 @@ export default function SettingsPage() {
                   placeholder="e.g. 10-15 mins"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Select
                   label="Card Theme"
                   value={themeColor}
                   onChange={(e) => setThemeColor(e.target.value)}
                 >
                   <option value="peach">Warm Peach</option>
-                  <option value="sky">Sky Blue</option>
                   <option value="mint">Fresh Mint</option>
+                  <option value="sky">Cool Sky</option>
                   <option value="lavender">Soft Lavender</option>
-                  <option value="slate">Slate Neutral</option>
                 </Select>
                 <Select
                   label="Fallback Icon"
                   value={iconKey}
                   onChange={(e) => setIconKey(e.target.value)}
                 >
-                  <option value="school">Cafeteria Building</option>
-                  <option value="tech">Engineering / Tech</option>
-                  <option value="library">Library Café</option>
+                  <option value="school">Campus Cafeteria</option>
+                  <option value="utensils">Dining Hall</option>
+                  <option value="coffee">Cafe &amp; Snacks</option>
                   <option value="hostel">Hostel Mess</option>
-                  <option value="sports">Sports Stall</option>
-                  <option value="cafeteria">Coffee Cup</option>
                 </Select>
               </div>
             </Card>
@@ -525,6 +539,47 @@ export default function SettingsPage() {
                   </label>
                 </div>
 
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-bold text-[#141728] cursor-pointer">
+                    <span>Accept UPI Online Payments</span>
+                    <input
+                      type="checkbox"
+                      checked={allowUpiPayment}
+                      onChange={(e) => setAllowUpiPayment(e.target.checked)}
+                      className="h-4 w-4 accent-[#F96D2F]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3.5 py-3 text-xs font-bold text-[#141728] cursor-pointer">
+                    <span>Accept Cash on Counter</span>
+                    <input
+                      type="checkbox"
+                      checked={allowCashPayment}
+                      onChange={(e) => setAllowCashPayment(e.target.checked)}
+                      className="h-4 w-4 accent-[#F96D2F]"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Input
+                    label="Canteen UPI ID (VPA)"
+                    value={merchantUpiId}
+                    onChange={(e) => setMerchantUpiId(e.target.value)}
+                    placeholder="Optional — uses campus UPI if blank"
+                  />
+                  <Input
+                    label="Merchant Payee Name"
+                    value={merchantPayeeName}
+                    onChange={(e) => setMerchantPayeeName(e.target.value)}
+                    placeholder={branch.name}
+                  />
+                </div>
+                {allowUpiPayment && !merchantUpiId.trim() && (
+                  <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-medium text-sky-800">
+                    No custom VPA entered — UPI checkouts for <strong>{branch.name}</strong> will automatically route to the campus default UPI ID set in Admin System Settings.
+                  </p>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <Input
                     label="GST Tax Rate (%)"
@@ -549,8 +604,8 @@ export default function SettingsPage() {
                 </div>
                 <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
                   <IndianRupee className="h-3 w-3 text-[#F96D2F]" />
-                  GST and packaging fees are applied live on new orders for{" "}
-                  <strong>{branch.name}</strong> only.
+                  UPI ID, payment modes, GST, and packaging fees apply exclusively to{" "}
+                  <strong>{branch.name}</strong>.
                 </p>
               </Card>
 

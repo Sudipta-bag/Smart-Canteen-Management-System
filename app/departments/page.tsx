@@ -13,6 +13,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 interface DepartmentRow {
@@ -34,11 +35,10 @@ export default function DepartmentsPage() {
 
   async function loadPage() {
     try {
-      const [authRes, deptRes] = await Promise.all([
-        fetch("/api/auth/login", { cache: "no-store" }),
+      const [authData, deptRes] = await Promise.all([
+        fetchAuthSession(),
         fetch("/api/departments", { cache: "no-store" }),
       ]);
-      const authData = await authRes.json();
       if (authData?.authenticated && authData?.user) {
         setUser(authData.user);
       }

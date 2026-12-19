@@ -48,29 +48,36 @@ export async function GET() {
       },
     });
 
-    const memberIds = members.map((m) => m.id);
-    const deptOrders = await prisma.order.findMany({
-      where: {
-        customerId: { in: [...memberIds, session.customerId] },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 25,
-      include: {
-        branch: { select: { id: true, name: true } },
-        customer: { select: { id: true, name: true, accountType: true, rollNumber: true } },
-        items: {
-          include: {
-            menuItem: { select: { id: true, name: true, category: true } },
+    const deptCustomerIds = [...members.map((m) => m.id), session.customerId];
+    const orderScopeWhere = { customerId: { in: deptCustomerIds } };
+
+    const [deptOrders, totalOrdersCount, paidAgg] = await Promise.all([
+      prisma.order.findMany({
+        where: orderScopeWhere,
+        orderBy: { createdAt: "desc" },
+        take: 25,
+        include: {
+          branch: { select: { id: true, name: true } },
+          customer: {
+            select: { id: true, name: true, accountType: true, rollNumber: true },
+          },
+          items: {
+            include: {
+              menuItem: { select: { id: true, name: true, category: true } },
+            },
           },
         },
-      },
-    });
+      }),
+      prisma.order.count({ where: orderScopeWhere }),
+      prisma.order.aggregate({
+        where: { ...orderScopeWhere, paymentStatus: "PAID" },
+        _sum: { totalAmount: true },
+      }),
+    ]);
 
     const studentCount = members.filter((m) => m.accountType === "STUDENT").length;
     const facultyCount = members.filter((m) => m.accountType === "FACULTY").length;
-    const totalSpent = deptOrders
-      .filter((o) => o.paymentStatus === "PAID")
-      .reduce((sum, o) => sum + o.totalAmount, 0);
+    const totalSpent = paidAgg._sum.totalAmount ?? 0;
 
     return NextResponse.json({
       department: deptName,
@@ -82,7 +89,7 @@ export async function GET() {
         totalMembers: members.length,
         studentCount,
         facultyCount,
-        totalOrders: deptOrders.length,
+        totalOrders: totalOrdersCount,
         totalSpent,
       },
       members,

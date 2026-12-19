@@ -1,32 +1,14 @@
 "use client";
 
 import React from "react";
+import {
+  UPI_APPS_CATALOG,
+  UpiAppId,
+  UpiAppMeta,
+} from "@/lib/upiCatalog";
 
-export type UpiAppId =
-  | "Navi"
-  | "GPay"
-  | "PhonePe"
-  | "BHIM"
-  | "Paytm"
-  | "Amazon Pay"
-  | "CRED";
-
-export interface UpiAppMeta {
-  id: UpiAppId;
-  name: string;
-  tagline: string;
-  featured: boolean;
-}
-
-export const UPI_APPS_CATALOG: UpiAppMeta[] = [
-  { id: "Navi", name: "Navi", tagline: "Fast 1-tap UPI & rewards", featured: true },
-  { id: "GPay", name: "Google Pay", tagline: "Instant pay via GPay", featured: true },
-  { id: "PhonePe", name: "PhonePe", tagline: "Pay using PhonePe UPI", featured: true },
-  { id: "BHIM", name: "BHIM UPI", tagline: "Official NPCI BHIM app", featured: true },
-  { id: "Paytm", name: "Paytm", tagline: "Paytm UPI & Bank", featured: true },
-  { id: "Amazon Pay", name: "Amazon Pay", tagline: "Amazon Pay UPI", featured: false },
-  { id: "CRED", name: "CRED UPI", tagline: "Scan & Pay via CRED", featured: false },
-];
+export { UPI_APPS_CATALOG };
+export type { UpiAppId, UpiAppMeta };
 
 const UPI_APP_IMAGES: Record<UpiAppId, { src: string; alt: string }> = {
   Navi: { src: "/images/upi/navi.jpg", alt: "Navi UPI" },

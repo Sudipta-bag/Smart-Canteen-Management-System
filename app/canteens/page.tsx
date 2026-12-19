@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Modal } from "@/components/ui/Modal";
 import { BranchDTO } from "@/types/menu";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 export default function CanteensManagementPage() {
@@ -59,11 +60,10 @@ export default function CanteensManagementPage() {
 
   async function loadPage() {
     try {
-      const [authRes, branchesRes] = await Promise.all([
-        fetch("/api/auth/login", { cache: "no-store" }),
+      const [authData, branchesRes] = await Promise.all([
+        fetchAuthSession(),
         fetch("/api/branches", { cache: "no-store" }),
       ]);
-      const authData = await authRes.json();
       if (authData?.authenticated && authData?.user) {
         setUser(authData.user);
       }

@@ -3,7 +3,13 @@ import { Card } from "@/components/ui/Card";
 import { OrderStatus } from "@/components/orders/OrderStatus";
 import { OrderDTO } from "@/types/order";
 
-export function RecentOrders({ orders }: { orders: OrderDTO[] }) {
+export function RecentOrders({
+  orders,
+  branchName,
+}: {
+  orders: OrderDTO[];
+  branchName?: string | null;
+}) {
   return (
     <Card className="overflow-hidden">
       <div className="border-b border-slate-100 px-5 py-4">
@@ -11,7 +17,9 @@ export function RecentOrders({ orders }: { orders: OrderDTO[] }) {
           Recent Orders
         </h2>
         <p className="text-xs text-slate-500">
-          Latest pre-orders across campus canteen branches
+          {branchName
+            ? `Latest orders placed at ${branchName}`
+            : "Latest pre-orders across campus canteen branches"}
         </p>
       </div>
       <div className="divide-y divide-slate-100">

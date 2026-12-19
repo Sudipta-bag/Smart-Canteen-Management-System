@@ -248,59 +248,6 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      await tx.menuItem.createMany({
-        data: [
-          {
-            name: "Masala Dosa",
-            description: "Crispy dosa with spiced potato filling & chutneys",
-            category: "Breakfast",
-            price: 45,
-            iconKey: "dosa",
-            image: "/images/food/dosa.jpg",
-            isVeg: true,
-            prepTimeMins: 10,
-            rating: 0,
-            branchId: createdBranch.id,
-          },
-          {
-            name: "Special Veg Thali",
-            description: "Dal, paneer curry, sabzi, 3 rotis & steamed rice",
-            category: "Lunch",
-            price: 100,
-            iconKey: "thali",
-            image: "/images/food/thali.jpg",
-            isVeg: true,
-            prepTimeMins: 12,
-            rating: 0,
-            branchId: createdBranch.id,
-          },
-          {
-            name: "Grilled Cheese Sandwich",
-            description: "Toasted sandwich with fresh veggies & mint dip",
-            category: "Snacks",
-            price: 55,
-            iconKey: "sandwich",
-            image: "/images/food/sandwich.jpg",
-            isVeg: true,
-            prepTimeMins: 8,
-            rating: 0,
-            branchId: createdBranch.id,
-          },
-          {
-            name: "Masala Chai",
-            description: "Freshly brewed ginger & cardamom Indian tea",
-            category: "Beverages",
-            price: 15,
-            iconKey: "chai",
-            image: "/images/food/chai.jpg",
-            isVeg: true,
-            prepTimeMins: 4,
-            rating: 0,
-            branchId: createdBranch.id,
-          },
-        ],
-      });
-
       return tx.branch.findUnique({
         where: { id: createdBranch.id },
         include: {
@@ -462,6 +409,56 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
+      const nextAllowUpiPayment =
+        typeof body.allowUpiPayment === "boolean"
+          ? body.allowUpiPayment
+          : existing.allowUpiPayment;
+      const nextAllowCashPayment =
+        typeof body.allowCashPayment === "boolean"
+          ? body.allowCashPayment
+          : existing.allowCashPayment;
+      if (!nextAllowUpiPayment && !nextAllowCashPayment) {
+        return NextResponse.json(
+          { error: "At least one payment mode (UPI or Cash on Counter) must stay enabled." },
+          { status: 400 }
+        );
+      }
+
+      const rawMerchantUpiId =
+        body.merchantUpiId !== undefined
+          ? String(body.merchantUpiId || "").trim()
+          : existing.merchantUpiId || "";
+      if (rawMerchantUpiId && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(rawMerchantUpiId)) {
+        return NextResponse.json(
+          { error: "Canteen UPI ID must follow the format name@bank (e.g. boyshostel@okicici)." },
+          { status: 400 }
+        );
+      }
+      const nextMerchantPayeeName =
+        body.merchantPayeeName !== undefined
+          ? String(body.merchantPayeeName || "").trim()
+          : existing.merchantPayeeName || "";
+      if (nextMerchantPayeeName.length > 40) {
+        return NextResponse.json(
+          { error: "Merchant Payee Name must be 40 characters or fewer." },
+          { status: 400 }
+        );
+      }
+
+      const rawContactPhone =
+        body.contactPhone !== undefined
+          ? String(body.contactPhone || "").trim()
+          : undefined;
+      if (rawContactPhone) {
+        const phoneCheck = normalizeIdentifier(rawContactPhone, "phone");
+        if (!phoneCheck.valid) {
+          return NextResponse.json(
+            { error: `Counter Contact Phone: ${phoneCheck.error}` },
+            { status: 400 }
+          );
+        }
+      }
+
       const cafeteriaEmailRaw =
         typeof body.cafeteriaEmail === "string" ? body.cafeteriaEmail.trim() : "";
       const cafeteriaPassword =
@@ -506,11 +503,9 @@ export async function PATCH(req: NextRequest) {
                       : null,
                 }
               : {}),
-            ...(body.contactPhone !== undefined
+            ...(rawContactPhone !== undefined
               ? {
-                  contactPhone: body.contactPhone
-                    ? String(body.contactPhone).trim()
-                    : null,
+                  contactPhone: rawContactPhone || null,
                 }
               : {}),
             ...(typeof body.prepTimeLabel === "string" && body.prepTimeLabel.trim()
@@ -524,6 +519,10 @@ export async function PATCH(req: NextRequest) {
               : {}),
             acceptDineIn: nextAcceptDineIn,
             acceptTakeaway: nextAcceptTakeaway,
+            allowUpiPayment: nextAllowUpiPayment,
+            allowCashPayment: nextAllowCashPayment,
+            merchantUpiId: rawMerchantUpiId || null,
+            merchantPayeeName: nextMerchantPayeeName || null,
             gstPercent: nextGstPercent,
             packagingCharge: nextPackagingCharge,
             openTime: nextOpenTime,

@@ -37,13 +37,33 @@ export interface UpdateSystemSettingsInput {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UPI_REGEX = /^[\w.-]{2,}@[a-zA-Z]{2,}$/;
 
+let cachedSettings: { data: SystemSettingsDTO; expiresAt: number } | null = null;
+let inflightSettings: Promise<SystemSettingsDTO> | null = null;
+
 export async function getSystemSettings(): Promise<SystemSettingsDTO> {
-  const row = await prisma.systemSetting.upsert({
-    where: { id: "default" },
-    update: {},
-    create: { id: "default" },
-  });
-  return row;
+  const now = Date.now();
+  if (cachedSettings && cachedSettings.expiresAt > now) {
+    return cachedSettings.data;
+  }
+  if (inflightSettings) {
+    return inflightSettings;
+  }
+
+  inflightSettings = prisma.systemSetting
+    .upsert({
+      where: { id: "default" },
+      update: {},
+      create: { id: "default" },
+    })
+    .then((row) => {
+      cachedSettings = { data: row, expiresAt: Date.now() + 5_000 };
+      return row;
+    })
+    .finally(() => {
+      inflightSettings = null;
+    });
+
+  return inflightSettings;
 }
 
 export async function updateSystemSettings(
@@ -144,7 +164,7 @@ export async function updateSystemSettings(
         "Campus ordering is temporarily paused by administration."
       : current.maintenanceMessage;
 
-  return prisma.systemSetting.update({
+  const updated = await prisma.systemSetting.update({
     where: { id: "default" },
     data: {
       platformName,
@@ -162,4 +182,6 @@ export async function updateSystemSettings(
       allowReviews,
     },
   });
+  cachedSettings = { data: updated, expiresAt: Date.now() + 5_000 };
+  return updated;
 }

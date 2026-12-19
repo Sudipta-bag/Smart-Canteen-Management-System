@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { CheckCircle2, ClipboardList, ShoppingBag } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ClipboardList, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { OrderDTO } from "@/types/order";
 import { QrMatrix } from "./QrMatrix";
@@ -10,6 +10,7 @@ import { UniversityLogo } from "./UniversityLogo";
 
 interface CouponViewProps {
   order: OrderDTO;
+  onBack?: () => void;
   onViewOrders: () => void;
   onOrderMore: () => void;
   onReviewSubmitted?: (result: ReviewSubmitResponse) => void;
@@ -17,6 +18,7 @@ interface CouponViewProps {
 
 export function CouponView({
   order,
+  onBack,
   onViewOrders,
   onOrderMore,
   onReviewSubmitted,
@@ -35,8 +37,20 @@ export function CouponView({
   });
 
   return (
-    <div className="min-h-screen bg-[#131629] px-4 py-8 sm:py-12">
+    <div className="min-h-dvh bg-[#131629] px-3 sm:px-4 py-6 sm:py-12 pb-[max(2rem,env(safe-area-inset-bottom))]">
       <div className="mx-auto max-w-md">
+        {onBack && (
+          <div className="mb-4">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/20 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back</span>
+            </button>
+          </div>
+        )}
         <div className="mb-6 text-center text-white">
           <h1 className="text-2xl sm:text-3xl font-extrabold">
             Order Confirmed!
@@ -189,7 +203,7 @@ export function CouponView({
         </div>
 
         {/* Bottom Actions */}
-        <div className="mt-5 grid grid-cols-2 gap-3">
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Button
             variant="navy"
             size="lg"

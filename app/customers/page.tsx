@@ -10,6 +10,7 @@ import { Lock } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 interface CustomerRow {
@@ -36,15 +37,12 @@ export default function CustomersPage() {
   useEffect(() => {
     async function loadDirectory() {
       try {
-        const [authRes, custRes] = await Promise.all([
-          fetch("/api/auth/login", { cache: "no-store" }),
+        const [authData, custRes] = await Promise.all([
+          fetchAuthSession(),
           fetch("/api/customers", { cache: "no-store" }),
         ]);
-        if (authRes.ok) {
-          const authData = await authRes.json();
-          if (authData?.authenticated && authData?.user) {
-            setUser(authData.user);
-          }
+        if (authData?.authenticated && authData?.user) {
+          setUser(authData.user);
         }
         if (!custRes.ok) {
           reportActionError(await readApiError(custRes, "Unable to load users directory."));

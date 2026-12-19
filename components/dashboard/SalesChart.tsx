@@ -17,10 +17,12 @@ export function SalesChart({ branches }: { branches: BranchStat[] }) {
   return (
     <Card className="p-5">
       <h2 className="text-base font-extrabold text-[#141728]">
-        Branch Order Volume
+        {branches.length <= 1 ? "Canteen Order Volume" : "Branch Order Volume"}
       </h2>
       <p className="mt-0.5 text-xs text-slate-500">
-        Live distribution across campus canteens
+        {branches.length <= 1
+          ? "Live order and menu activity for your canteen"
+          : "Live distribution across campus canteens"}
       </p>
 
       <div className="mt-5 space-y-3.5">
@@ -32,7 +34,9 @@ export function SalesChart({ branches }: { branches: BranchStat[] }) {
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[#141728]">{branch.name}</span>
                 <span className="font-semibold text-slate-500">
-                  {count} orders ({branch._count?.menuItems ?? 0} dishes)
+                  {count} {count === 1 ? "order" : "orders"} (
+                  {branch._count?.menuItems ?? 0}{" "}
+                  {(branch._count?.menuItems ?? 0) === 1 ? "dish" : "dishes"})
                 </span>
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">

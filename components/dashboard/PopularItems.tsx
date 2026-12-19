@@ -10,14 +10,22 @@ interface PopularItem {
   revenue: number;
 }
 
-export function PopularItems({ items }: { items: PopularItem[] }) {
+export function PopularItems({
+  items,
+  branchName,
+}: {
+  items: PopularItem[];
+  branchName?: string | null;
+}) {
   return (
     <Card className="p-5">
       <h2 className="text-base font-extrabold text-[#141728]">
         Popular Dishes
       </h2>
       <p className="mt-0.5 text-xs text-slate-500">
-        Top-selling items across all orders
+        {branchName
+          ? `Top-selling dishes at ${branchName}`
+          : "Top-selling items across all orders"}
       </p>
 
       <div className="mt-4 space-y-3">

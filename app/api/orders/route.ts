@@ -9,6 +9,7 @@ import {
 } from "@/services/orderService";
 import { notifyCustomer, notifyRoles } from "@/services/notificationService";
 import { prisma } from "@/lib/db";
+import { coalesceIdempotentRequest } from "@/lib/idempotency";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,8 @@ export async function GET(req: NextRequest) {
     const mine = searchParams.get("mine") === "true";
     const requestedBranchId = searchParams.get("branchId") || undefined;
     const status = (searchParams.get("status") as OrderStatus | null) || undefined;
+    const limitParam = searchParams.get("limit");
+    const limit = limitParam ? Number(limitParam) : undefined;
 
     if (
       session.role === "CANTEEN_MANAGER" ||
@@ -43,6 +46,7 @@ export async function GET(req: NextRequest) {
       const orders = await getOrders({
         branchId: session.branchId,
         status,
+        limit: limit && Number.isFinite(limit) ? limit : undefined,
       });
       return NextResponse.json({ orders });
     }
@@ -52,6 +56,7 @@ export async function GET(req: NextRequest) {
         customerId: session.customerId,
         branchId: requestedBranchId,
         status,
+        limit: limit && Number.isFinite(limit) ? limit : undefined,
       });
       return NextResponse.json({ orders });
     }
@@ -59,6 +64,7 @@ export async function GET(req: NextRequest) {
     const orders = await getOrders({
       branchId: requestedBranchId,
       status,
+      limit: limit && Number.isFinite(limit) ? limit : undefined,
     });
     return NextResponse.json({ orders });
   } catch (error) {
@@ -92,90 +98,118 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const order = await createOrder({
-      branchId: body.branchId || undefined,
-      customerId,
-      tableId: body.tableId || undefined,
-      orderType: body.orderType || "TAKEAWAY",
-      paymentMethod: rawMethod as "UPI" | "CASH",
-      gatewayOrderId:
-        typeof body.gatewayOrderId === "string" ? body.gatewayOrderId : undefined,
-      upiApp: typeof body.upiApp === "string" ? body.upiApp : undefined,
-      upiId: typeof body.upiId === "string" ? body.upiId : undefined,
-      notes: body.notes || undefined,
-      items: body.items,
-    });
+    const rawIdem =
+      (typeof body?.idempotencyKey === "string" && body.idempotencyKey.trim()) ||
+      req.headers.get("x-idempotency-key")?.trim() ||
+      (typeof body?.gatewayOrderId === "string" && body.gatewayOrderId.trim()) ||
+      undefined;
 
-    const branchLabel = order.branch?.name || "Campus Canteen";
-    const totalLabel = `₹${Math.round(order.totalAmount)}`;
-    const itemCount = order.items.reduce((s, it) => s + it.quantity, 0);
-    const isCashDue = order.paymentMethod === "CASH" && order.paymentStatus === "UNPAID";
-
-    if (order.customerId) {
-      await notifyCustomer({
-        recipientId: order.customerId,
-        branchId: order.branchId,
-        title: isCashDue
-          ? `Order Confirmed (Cash Due) • ${order.orderNumber}`
-          : `Order Confirmed & Paid • ${order.orderNumber}`,
-        message: isCashDue
-          ? `Pay ${totalLabel} cash at ${branchLabel} counter (${itemCount} ${itemCount === 1 ? "item" : "items"}). Token: ${order.couponToken || order.orderNumber}.`
-          : `${totalLabel} paid via UPI (${itemCount} ${itemCount === 1 ? "item" : "items"}) at ${branchLabel}. Token: ${order.couponToken || order.orderNumber}.`,
-        category: "ORDER",
-        link: "/?myOrders=1",
-      });
-
-      const cust = await prisma.customer.findUnique({
-        where: { id: order.customerId },
-        select: { department: true, name: true },
-      });
-      if (cust?.department) {
-        await notifyRoles({
-          accountTypes: ["DEPARTMENT"],
-          department: cust.department,
-          excludeRecipientId: order.customerId,
-          branchId: order.branchId,
-          title: `Department Meal Order • ${order.orderNumber}`,
-          message: `${cust.name} ordered ${totalLabel} from ${branchLabel}.`,
-          category: "ORDER",
-          link: "/department-portal",
+    const order = await coalesceIdempotentRequest(
+      rawIdem ? `order:${session.customerId}:${rawIdem}` : null,
+      async () => {
+        const createdOrder = await createOrder({
+          branchId: body.branchId || undefined,
+          customerId,
+          tableId: body.tableId || undefined,
+          orderType: body.orderType || "TAKEAWAY",
+          paymentMethod: rawMethod as "UPI" | "CASH",
+          gatewayOrderId:
+            typeof body.gatewayOrderId === "string" ? body.gatewayOrderId : undefined,
+          upiApp: typeof body.upiApp === "string" ? body.upiApp : undefined,
+          upiId: typeof body.upiId === "string" ? body.upiId : undefined,
+          notes: body.notes || undefined,
+          items: body.items,
         });
+
+        const branchLabel = createdOrder.branch?.name || "Campus Canteen";
+        const totalLabel = `₹${Math.round(createdOrder.totalAmount)}`;
+        const itemCount = createdOrder.items.reduce((s, it) => s + it.quantity, 0);
+        const isCashDue =
+          createdOrder.paymentMethod === "CASH" &&
+          createdOrder.paymentStatus === "UNPAID";
+
+        const notifyTasks: Promise<unknown>[] = [];
+
+        if (createdOrder.customerId) {
+          notifyTasks.push(
+            notifyCustomer({
+              recipientId: createdOrder.customerId,
+              branchId: createdOrder.branchId,
+              title: isCashDue
+                ? `Order Confirmed (Cash Due) • ${createdOrder.orderNumber}`
+                : `Order Confirmed & Paid • ${createdOrder.orderNumber}`,
+              message: isCashDue
+                ? `Pay ${totalLabel} cash at ${branchLabel} counter (${itemCount} ${itemCount === 1 ? "item" : "items"}). Token: ${createdOrder.couponToken || createdOrder.orderNumber}.`
+                : `${totalLabel} paid via UPI (${itemCount} ${itemCount === 1 ? "item" : "items"}) at ${branchLabel}. Token: ${createdOrder.couponToken || createdOrder.orderNumber}.`,
+              category: "ORDER",
+              link: "/?myOrders=1",
+            })
+          );
+
+          notifyTasks.push(
+            prisma.customer
+              .findUnique({
+                where: { id: createdOrder.customerId },
+                select: { department: true, name: true },
+              })
+              .then((cust) => {
+                if (!cust?.department) return;
+                return notifyRoles({
+                  accountTypes: ["DEPARTMENT"],
+                  department: cust.department,
+                  excludeRecipientId: createdOrder.customerId,
+                  branchId: createdOrder.branchId,
+                  title: `Department Meal Order • ${createdOrder.orderNumber}`,
+                  message: `${cust.name} ordered ${totalLabel} from ${branchLabel}.`,
+                  category: "ORDER",
+                  link: "/department-portal",
+                });
+              })
+          );
+        }
+
+        if (createdOrder.branchId) {
+          notifyTasks.push(
+            notifyRoles({
+              accountTypes: ["CANTEEN_MANAGER"],
+              branchId: createdOrder.branchId,
+              scopeBranchId: createdOrder.branchId,
+              title: `New Order ${createdOrder.orderNumber} • ${totalLabel}`,
+              message: `${createdOrder.orderType === "DINE_IN" ? "Dine-In" : "Takeaway"} order (${itemCount} items) via ${createdOrder.paymentMethod || "UPI"}.`,
+              category: "ORDER",
+              link: "/orders",
+            }),
+            notifyRoles({
+              accountTypes: ["CAFETERIA_STAFF"],
+              branchId: createdOrder.branchId,
+              scopeBranchId: createdOrder.branchId,
+              title: `Kitchen Prep Needed • ${createdOrder.orderNumber}`,
+              message: `${itemCount} ${itemCount === 1 ? "dish" : "dishes"} queued for ${createdOrder.orderType === "DINE_IN" ? "Dine-In" : "Counter Pickup"}.`,
+              category: "KITCHEN",
+              link: "/kitchen",
+            })
+          );
+        }
+
+        notifyTasks.push(
+          notifyRoles({
+            accountTypes: ["ACCOUNTS"],
+            branchId: createdOrder.branchId,
+            title: isCashDue
+              ? `Cash Due at Counter • ${createdOrder.orderNumber}`
+              : `UPI Payment Received • ${createdOrder.orderNumber}`,
+            message: isCashDue
+              ? `${totalLabel} cash order placed at ${branchLabel} (pending counter collection).`
+              : `${totalLabel} collected at ${branchLabel} via UPI.`,
+            category: "BILLING",
+            link: "/accounts",
+          })
+        );
+
+        await Promise.allSettled(notifyTasks);
+        return createdOrder;
       }
-    }
-
-    if (order.branchId) {
-      await notifyRoles({
-        accountTypes: ["CANTEEN_MANAGER"],
-        branchId: order.branchId,
-        scopeBranchId: order.branchId,
-        title: `New Order ${order.orderNumber} • ${totalLabel}`,
-        message: `${order.orderType === "DINE_IN" ? "Dine-In" : "Takeaway"} order (${itemCount} items) via ${order.paymentMethod || "UPI"}.`,
-        category: "ORDER",
-        link: "/orders",
-      });
-      await notifyRoles({
-        accountTypes: ["CAFETERIA_STAFF"],
-        branchId: order.branchId,
-        scopeBranchId: order.branchId,
-        title: `Kitchen Prep Needed • ${order.orderNumber}`,
-        message: `${itemCount} ${itemCount === 1 ? "dish" : "dishes"} queued for ${order.orderType === "DINE_IN" ? "Dine-In" : "Counter Pickup"}.`,
-        category: "KITCHEN",
-        link: "/kitchen",
-      });
-    }
-
-    await notifyRoles({
-      accountTypes: ["ACCOUNTS"],
-      branchId: order.branchId,
-      title: isCashDue
-        ? `Cash Due at Counter • ${order.orderNumber}`
-        : `UPI Payment Received • ${order.orderNumber}`,
-      message: isCashDue
-        ? `${totalLabel} cash order placed at ${branchLabel} (pending counter collection).`
-        : `${totalLabel} collected at ${branchLabel} via UPI.`,
-      category: "BILLING",
-      link: "/accounts",
-    });
+    );
 
     return NextResponse.json({ order }, { status: 201 });
   } catch (error) {
@@ -257,48 +291,60 @@ export async function PATCH(req: NextRequest) {
       },
     };
 
+    const patchNotifyTasks: Promise<unknown>[] = [];
+
     if (order.customerId && statusMessages[order.status]) {
-      await notifyCustomer({
-        recipientId: order.customerId,
-        branchId: order.branchId,
-        title: statusMessages[order.status].title,
-        message: statusMessages[order.status].message,
-        category: order.status === "READY" ? "KITCHEN" : "ORDER",
-        link: "/?myOrders=1",
-      });
+      patchNotifyTasks.push(
+        notifyCustomer({
+          recipientId: order.customerId,
+          branchId: order.branchId,
+          title: statusMessages[order.status].title,
+          message: statusMessages[order.status].message,
+          category: order.status === "READY" ? "KITCHEN" : "ORDER",
+          link: "/?myOrders=1",
+        })
+      );
     }
 
     if (order.branchId && session.role === "CAFETERIA_STAFF") {
-      await notifyRoles({
-        accountTypes: ["CANTEEN_MANAGER"],
-        branchId: order.branchId,
-        scopeBranchId: order.branchId,
-        excludeRecipientId: session.customerId,
-        title: `Order ${order.orderNumber} → ${order.status}`,
-        message: `Cafeteria counter updated order status to ${order.status}.`,
-        category: "KITCHEN",
-        link: "/orders",
-      });
+      patchNotifyTasks.push(
+        notifyRoles({
+          accountTypes: ["CANTEEN_MANAGER"],
+          branchId: order.branchId,
+          scopeBranchId: order.branchId,
+          excludeRecipientId: session.customerId,
+          title: `Order ${order.orderNumber} → ${order.status}`,
+          message: `Cafeteria counter updated order status to ${order.status}.`,
+          category: "KITCHEN",
+          link: "/orders",
+        })
+      );
     } else if (
       order.branchId &&
       (session.role === "CANTEEN_MANAGER" || session.role === "ADMIN") &&
       order.status === "CANCELLED"
     ) {
-      await notifyRoles({
-        accountTypes: ["CAFETERIA_STAFF"],
-        branchId: order.branchId,
-        scopeBranchId: order.branchId,
-        excludeRecipientId: session.customerId,
-        title: `Order Cancelled • ${order.orderNumber}`,
-        message: `Remove ${order.orderNumber} from active kitchen prep queue.`,
-        category: "KITCHEN",
-        link: "/kitchen",
-      });
+      patchNotifyTasks.push(
+        notifyRoles({
+          accountTypes: ["CAFETERIA_STAFF"],
+          branchId: order.branchId,
+          scopeBranchId: order.branchId,
+          excludeRecipientId: session.customerId,
+          title: `Order Cancelled • ${order.orderNumber}`,
+          message: `Remove ${order.orderNumber} from active kitchen prep queue.`,
+          category: "KITCHEN",
+          link: "/kitchen",
+        })
+      );
     }
+
+    await Promise.allSettled(patchNotifyTasks);
 
     return NextResponse.json({ order });
   } catch (error) {
     console.error("PATCH /api/orders error:", error);
-    return NextResponse.json({ error: "Failed to update order." }, { status: 500 });
+    const message =
+      error instanceof Error ? error.message : "Failed to update order.";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

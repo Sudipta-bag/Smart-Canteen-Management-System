@@ -36,6 +36,7 @@ import {
   ReviewsSheetModal,
 } from "@/components/canteenx/ReviewsSheetModal";
 import { MenuItemDTO } from "@/types/menu";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 export default function MenuManagementPage() {
@@ -55,6 +56,8 @@ export default function MenuManagementPage() {
 
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Breakfast");
+  const [customCategoryMode, setCustomCategoryMode] = useState(false);
+  const [customCategory, setCustomCategory] = useState("");
   const [price, setPrice] = useState("");
   const [prepTimeMins, setPrepTimeMins] = useState("10");
   const [description, setDescription] = useState("");
@@ -67,8 +70,7 @@ export default function MenuManagementPage() {
 
   async function loadMenu() {
     try {
-      const authRes = await fetch("/api/auth/login", { cache: "no-store" });
-      const authData = await authRes.json();
+      const authData = await fetchAuthSession();
       const loggedUser: SessionUser | null =
         authData?.authenticated && authData?.user ? authData.user : null;
       setUser(loggedUser);
@@ -97,10 +99,33 @@ export default function MenuManagementPage() {
     user?.role === "CANTEEN_MANAGER" ||
     user?.accountType === "CANTEEN_MANAGER";
 
+  const BASE_CATEGORIES = [
+    "Breakfast",
+    "Lunch",
+    "Snacks",
+    "Beverages",
+    "Dinner",
+    "Combos",
+    "Desserts",
+  ];
+
+  const availableCategories = React.useMemo(() => {
+    const merged = [...BASE_CATEGORIES];
+    for (const it of items) {
+      const cat = it.category?.trim();
+      if (cat && !merged.includes(cat)) {
+        merged.push(cat);
+      }
+    }
+    return merged;
+  }, [items]);
+
   function openAddModal() {
     setEditingItem(null);
     setName("");
-    setCategory("Breakfast");
+    setCategory(availableCategories[0] || "Breakfast");
+    setCustomCategoryMode(false);
+    setCustomCategory("");
     setPrice("");
     setPrepTimeMins("10");
     setDescription("");
@@ -116,6 +141,8 @@ export default function MenuManagementPage() {
     setEditingItem(item);
     setName(item.name);
     setCategory(item.category);
+    setCustomCategoryMode(false);
+    setCustomCategory("");
     setPrice(String(item.price));
     setPrepTimeMins(String(item.prepTimeMins || 10));
     setDescription(item.description || "");
@@ -207,6 +234,15 @@ export default function MenuManagementPage() {
     e.preventDefault();
     if (!isManager) return;
     setError(null);
+
+    const resolvedCategory = customCategoryMode
+      ? customCategory.trim()
+      : category.trim();
+    if (!resolvedCategory) {
+      setError("Please select or enter a dish category.");
+      return;
+    }
+
     setSaving(true);
     try {
       if (editingItem) {
@@ -216,7 +252,7 @@ export default function MenuManagementPage() {
           body: JSON.stringify({
             id: editingItem.id,
             name,
-            category,
+            category: resolvedCategory,
             price: Number(price),
             prepTimeMins: Number(prepTimeMins || 10),
             description,
@@ -236,7 +272,7 @@ export default function MenuManagementPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name,
-            category,
+            category: resolvedCategory,
             price: Number(price),
             prepTimeMins: Number(prepTimeMins || 10),
             description,
@@ -538,16 +574,26 @@ export default function MenuManagementPage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Chole Bhature"
               />
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Select
                   label="Category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                  value={customCategoryMode ? "__custom__" : category}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "__custom__") {
+                      setCustomCategoryMode(true);
+                    } else {
+                      setCustomCategoryMode(false);
+                      setCategory(val);
+                    }
+                  }}
                 >
-                  <option value="Breakfast">Breakfast</option>
-                  <option value="Lunch">Lunch</option>
-                  <option value="Beverages">Beverages</option>
-                  <option value="Snacks">Snacks</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Custom Category</option>
                 </Select>
                 <Input
                   label="Price (₹) *"
@@ -567,6 +613,15 @@ export default function MenuManagementPage() {
                   placeholder="10"
                 />
               </div>
+              {customCategoryMode && (
+                <Input
+                  label="Custom Category Name *"
+                  required
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  placeholder="e.g. South Indian, Chinese, Combos"
+                />
+              )}
               <Input
                 label="Description"
                 value={description}

@@ -12,12 +12,16 @@ export const metadata: Metadata = {
   title: "CanteenX — The Neotia University Smart Campus Dining",
   description:
     "The Neotia University multi-branch smart campus canteen ordering, OTP verification, digital QR coupons, and kitchen management.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  viewportFit: "cover",
+  themeColor: "#141728",
 };
 
 export default function RootLayout({
@@ -27,7 +31,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${plusJakarta.className} min-h-screen bg-[#F8F9FC] text-[#141728] antialiased`}>
+      <body className={`${plusJakarta.className} min-h-dvh overflow-x-clip bg-[#F8F9FC] text-[#141728] antialiased`}>
         {children}
       </body>
     </html>

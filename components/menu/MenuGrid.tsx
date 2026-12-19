@@ -64,7 +64,7 @@ export function MenuGrid({
                 {grouped[category].length} items
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {grouped[category].map((item) => (
                 <MenuCard
                   key={item.id}
@@ -84,7 +84,7 @@ export function MenuGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
       {items.map((item) => (
         <MenuCard
           key={item.id}

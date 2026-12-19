@@ -2,10 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { Headset, Mail, Phone, X } from "lucide-react";
+import { useHistoryOverlay } from "@/lib/useHistoryOverlay";
 import { UniversityLogo } from "./UniversityLogo";
 
 export function HelpDeskButton() {
   const [open, setOpen] = useState(false);
+  useHistoryOverlay(open, () => setOpen(false), "helpdesk");
   const [helpInfo, setHelpInfo] = useState<{
     universityName: string;
     helpDeskEmail: string;
@@ -40,15 +42,15 @@ export function HelpDeskButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed right-4 bottom-4 sm:right-6 sm:bottom-6 z-40 inline-flex items-center gap-2.5 rounded-2xl bg-[#1F2437] px-4 py-3 text-sm font-extrabold text-white shadow-2xl ring-1 ring-white/15 transition hover:-translate-y-0.5 hover:bg-[#F96D2F] cursor-pointer"
+        className="group fixed right-3 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:right-6 sm:bottom-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-[#1F2437] px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm font-extrabold text-white shadow-2xl ring-1 ring-white/15 transition hover:-translate-y-0.5 hover:bg-[#F96D2F] cursor-pointer"
       >
         <Headset className="h-4 w-4 text-[#FC8019] group-hover:text-white" />
         <span>Help Desk</span>
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
-          <div className="relative max-h-[85vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 p-0 sm:p-4 backdrop-blur-xs">
+          <div className="relative max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl">
             <button
               type="button"
               onClick={() => setOpen(false)}

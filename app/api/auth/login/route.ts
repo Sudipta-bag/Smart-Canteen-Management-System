@@ -10,6 +10,8 @@ import {
 } from "@/services/authService";
 import { AccountType } from "@/types/user";
 
+export const dynamic = "force-dynamic";
+
 const ALL_ACCOUNT_TYPES: AccountType[] = [
   "STUDENT",
   "FACULTY",
@@ -29,9 +31,15 @@ function parseAccountType(raw: unknown): AccountType | undefined {
 
 export async function GET() {
   try {
+    const noStoreHeaders = {
+      "Cache-Control": "no-store, no-cache, must-revalidate",
+    };
     const session = await getServerSession();
     if (!session) {
-      return NextResponse.json({ authenticated: false, user: null });
+      return NextResponse.json(
+        { authenticated: false, user: null },
+        { headers: noStoreHeaders }
+      );
     }
 
     const customer = await prisma.customer.findUnique({
@@ -54,7 +62,12 @@ export async function GET() {
     });
 
     if (!customer) {
-      return NextResponse.json({ authenticated: false, user: null });
+      const res = NextResponse.json(
+        { authenticated: false, user: null },
+        { headers: noStoreHeaders }
+      );
+      res.cookies.delete(SESSION_COOKIE_NAME);
+      return res;
     }
 
     const accountType = (customer.accountType as AccountType) || "STUDENT";
@@ -68,28 +81,34 @@ export async function GET() {
       : null;
 
     if (isBranchScoped && !resolvedBranchId) {
-      return NextResponse.json({ authenticated: false, user: null });
+      return NextResponse.json(
+        { authenticated: false, user: null },
+        { headers: noStoreHeaders }
+      );
     }
 
-    return NextResponse.json({
-      authenticated: true,
-      user: {
-        customerId: customer.id,
-        name: customer.name,
-        accountType,
-        identifier: session.identifier,
-        channel: session.channel,
-        role: mapAccountTypeToSessionRole(accountType),
-        branchId: resolvedBranchId,
-        branchName: resolvedBranchName,
-        walletBalance: customer.walletBalance,
-        loyaltyPoints: customer.loyaltyPoints,
-        studentOrStaffId: customer.studentOrStaffId,
-        rollNumber: customer.rollNumber,
-        department: customer.department,
-        semester: customer.semester,
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: {
+          customerId: customer.id,
+          name: customer.name,
+          accountType,
+          identifier: session.identifier,
+          channel: session.channel,
+          role: mapAccountTypeToSessionRole(accountType),
+          branchId: resolvedBranchId,
+          branchName: resolvedBranchName,
+          walletBalance: customer.walletBalance,
+          loyaltyPoints: customer.loyaltyPoints,
+          studentOrStaffId: customer.studentOrStaffId,
+          rollNumber: customer.rollNumber,
+          department: customer.department,
+          semester: customer.semester,
+        },
       },
-    });
+      { headers: noStoreHeaders }
+    );
   } catch (error) {
     console.error("Session check error:", error);
     return NextResponse.json({ authenticated: false, user: null }, { status: 500 });

@@ -17,6 +17,10 @@ export interface BranchDTO {
   prepTimeLabel?: string;
   acceptDineIn?: boolean;
   acceptTakeaway?: boolean;
+  allowUpiPayment?: boolean;
+  allowCashPayment?: boolean;
+  merchantUpiId?: string | null;
+  merchantPayeeName?: string | null;
   gstPercent?: number;
   packagingCharge?: number;
   rating: number;

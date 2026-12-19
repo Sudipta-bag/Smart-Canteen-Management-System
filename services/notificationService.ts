@@ -89,19 +89,29 @@ export async function notifyRoles(input: NotifyRolesInput): Promise<void> {
   }
 }
 
-export async function getNotificationsForUser(recipientId: string, limit = 30) {
-  const [notifications, unreadCount] = await Promise.all([
+export async function getNotificationsForUser(
+  recipientId: string,
+  limit = 30,
+  unreadOnly = false
+) {
+  const [notifications, unreadCount, totalCount] = await Promise.all([
     prisma.notification.findMany({
-      where: { recipientId },
+      where: {
+        recipientId,
+        ...(unreadOnly ? { isRead: false } : {}),
+      },
       orderBy: { createdAt: "desc" },
       take: limit,
     }),
     prisma.notification.count({
       where: { recipientId, isRead: false },
     }),
+    prisma.notification.count({
+      where: { recipientId },
+    }),
   ]);
 
-  return { notifications, unreadCount };
+  return { notifications, unreadCount, totalCount };
 }
 
 export async function markNotificationsRead(

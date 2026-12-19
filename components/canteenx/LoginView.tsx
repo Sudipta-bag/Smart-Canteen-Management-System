@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { AccountType, SessionUser } from "@/types/user";
 import { UniversityLogo } from "./UniversityLogo";
 
@@ -206,6 +207,29 @@ export function LoginView({
     return () => clearInterval(t);
   }, [resendCooldown]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = (event: PopStateEvent) => {
+      const stage = event.state?.cxAuthStage as string | undefined;
+      if (stage === "otp") {
+        setPortalSelected(true);
+        setStep("otp");
+      } else if (stage === "input") {
+        setPortalSelected(true);
+        setStep("input");
+        setError(null);
+        setLiveServerOtp(null);
+      } else {
+        setPortalSelected(false);
+        setStep("input");
+        setError(null);
+        setLiveServerOtp(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   const activePortal =
     PORTAL_DOMAINS.find((p) => p.type === accountType) ?? PORTAL_DOMAINS[0];
 
@@ -220,6 +244,20 @@ export function LoginView({
     setSuccessMsg(null);
     setStep("input");
     setPortalSelected(true);
+    if (
+      typeof window !== "undefined" &&
+      window.history.state?.cxAuthStage !== "input"
+    ) {
+      window.history.pushState(
+        {
+          ...(window.history.state || {}),
+          cxAuthStage: "input",
+          cxPortal: portal.type,
+        },
+        "",
+        window.location.href
+      );
+    }
   }
 
   const formatTimer = (sec: number) => {
@@ -357,6 +395,20 @@ export function LoginView({
       setResendCooldown(15);
       setOtpDigits(["", "", "", "", "", ""]);
       setStep("otp");
+      if (
+        typeof window !== "undefined" &&
+        window.history.state?.cxAuthStage !== "otp"
+      ) {
+        window.history.pushState(
+          {
+            ...(window.history.state || {}),
+            cxAuthStage: "otp",
+            cxPortal: accountType,
+          },
+          "",
+          window.location.href
+        );
+      }
 
       setTimeout(() => {
         otpRefs.current[0]?.focus();
@@ -481,8 +533,8 @@ export function LoginView({
     <div
       className={`relative z-10 w-full bg-white text-[#141728] ${
         variant === "inline"
-          ? "rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xl"
-          : "max-w-md rounded-3xl p-6 sm:p-7 shadow-2xl"
+          ? "rounded-2xl sm:rounded-3xl border border-slate-200/90 p-4 sm:p-5 lg:p-6 shadow-xl"
+          : "max-h-[92dvh] max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 shadow-2xl"
       }`}
     >
       {onClose && (
@@ -533,7 +585,7 @@ export function LoginView({
             </div>
           )}
 
-          <div className="space-y-2.5 pt-1">
+          <div className="space-y-2 pt-0.5 sm:space-y-2.5 sm:pt-1">
             {PORTAL_DOMAINS.map((portal) => {
               const Icon = portal.icon;
               return (
@@ -541,14 +593,14 @@ export function LoginView({
                   key={portal.type}
                   type="button"
                   onClick={() => selectPortal(portal)}
-                  className={`group flex w-full items-center justify-between gap-3 rounded-full bg-gradient-to-r ${portal.gradient} ${portal.glow} px-3.5 py-2.5 text-left text-white ring-1 ring-inset ring-white/25 transition-all duration-150 hover:-translate-y-0.5 hover:brightness-105 active:scale-[0.99] cursor-pointer`}
+                  className={`group flex w-full items-center justify-between gap-2.5 sm:gap-3 rounded-full bg-gradient-to-r ${portal.gradient} ${portal.glow} px-3 py-2 sm:px-3.5 sm:py-2.5 text-left text-white ring-1 ring-inset ring-white/25 transition-all duration-150 hover:-translate-y-0.5 hover:brightness-105 active:scale-[0.99] cursor-pointer`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20 ring-1 ring-white/25 backdrop-blur-xs shadow-inner">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                    <span className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-white/20 ring-1 ring-white/25 backdrop-blur-xs shadow-inner">
                       <Icon className="h-4 w-4 text-white" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-extrabold leading-tight tracking-tight">
+                      <p className="truncate text-xs sm:text-sm font-extrabold leading-tight tracking-tight">
                         {portal.label}
                       </p>
                       <p className="truncate text-[10px] font-medium text-white/90">
@@ -556,7 +608,7 @@ export function LoginView({
                       </p>
                     </div>
                   </div>
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-all group-hover:translate-x-0.5 group-hover:bg-white/25">
+                  <span className="flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-all group-hover:translate-x-0.5 group-hover:bg-white/25">
                     <ChevronRight className="h-4 w-4 text-white" />
                   </span>
                 </button>
@@ -620,12 +672,19 @@ export function LoginView({
           }
           className="space-y-4"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <UniversityLogo variant="emblem" surface="light" />
               <button
                 type="button"
                 onClick={() => {
+                  if (
+                    typeof window !== "undefined" &&
+                    window.history.state?.cxAuthStage === "input"
+                  ) {
+                    window.history.back();
+                    return;
+                  }
                   setPortalSelected(false);
                   setError(null);
                   setSuccessMsg(null);
@@ -638,10 +697,10 @@ export function LoginView({
             </div>
 
             <span
-              className={`inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r ${activePortal.gradient} px-3 py-1 text-[11px] font-extrabold text-white shadow-xs`}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-full bg-gradient-to-r ${activePortal.gradient} px-3 py-1 text-[11px] font-extrabold text-white shadow-xs`}
             >
-              <ActiveIcon className="h-3.5 w-3.5" />
-              <span>{activePortal.label}</span>
+              <ActiveIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{activePortal.label}</span>
             </span>
           </div>
 
@@ -745,25 +804,19 @@ export function LoginView({
                       >
                         Department *
                       </label>
-                      <div className="relative flex items-center">
-                        <span className="pointer-events-none absolute left-3 text-slate-400">
-                          <Building2 className="h-3.5 w-3.5" />
-                        </span>
-                        <select
-                          id={`student-dept-${variant}`}
-                          required
-                          value={department}
-                          onChange={(e) => setDepartment(e.target.value)}
-                          className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-2 text-xs font-medium text-[#141728] outline-none focus:border-[#FC8019]"
-                        >
-                          <option value="">Choose Department</option>
-                          {departments.map((dept) => (
-                            <option key={dept} value={dept}>
-                              {dept}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <Select
+                        id={`student-dept-${variant}`}
+                        value={department}
+                        onChange={(e) => setDepartment(e.target.value)}
+                        className="h-10 text-xs"
+                      >
+                        <option value="">Choose Department</option>
+                        {departments.map((dept) => (
+                          <option key={dept} value={dept}>
+                            {dept}
+                          </option>
+                        ))}
+                      </Select>
                     </div>
 
                     <div className="space-y-1">
@@ -773,25 +826,19 @@ export function LoginView({
                       >
                         Semester *
                       </label>
-                      <div className="relative flex items-center">
-                        <span className="pointer-events-none absolute left-3 text-slate-400">
-                          <BookOpen className="h-3.5 w-3.5" />
-                        </span>
-                        <select
-                          id={`student-sem-${variant}`}
-                          required
-                          value={semester}
-                          onChange={(e) => setSemester(e.target.value)}
-                          className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-2 text-xs font-medium text-[#141728] outline-none focus:border-[#FC8019]"
-                        >
-                          <option value="">Choose Semester</option>
-                          {SEMESTERS.map((sem) => (
-                            <option key={sem} value={sem}>
-                              {sem}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      <Select
+                        id={`student-sem-${variant}`}
+                        value={semester}
+                        onChange={(e) => setSemester(e.target.value)}
+                        className="h-10 text-xs"
+                      >
+                        <option value="">Choose Semester</option>
+                        {SEMESTERS.map((sem) => (
+                          <option key={sem} value={sem}>
+                            {sem}
+                          </option>
+                        ))}
+                      </Select>
                     </div>
                   </div>
                 </div>
@@ -851,12 +898,11 @@ export function LoginView({
                     >
                       Department *
                     </label>
-                    <select
+                    <Select
                       id={`staff-dept-${variant}`}
-                      required
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#141728] outline-none focus:border-[#FC8019]"
+                      className="h-10 text-xs"
                     >
                       <option value="">Choose Department</option>
                       {departments.map((dept) => (
@@ -864,7 +910,7 @@ export function LoginView({
                           {dept}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
               )}
@@ -1173,6 +1219,13 @@ export function LoginView({
             <button
               type="button"
               onClick={() => {
+                if (
+                  typeof window !== "undefined" &&
+                  window.history.state?.cxAuthStage === "otp"
+                ) {
+                  window.history.back();
+                  return;
+                }
                 setStep("input");
                 setError(null);
                 setLiveServerOtp(null);
@@ -1184,7 +1237,7 @@ export function LoginView({
           </div>
 
           <div>
-            <div className="grid grid-cols-6 gap-2 sm:gap-2.5">
+            <div className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
               {otpDigits.map((digit, idx) => (
                 <input
                   key={idx}
@@ -1198,7 +1251,7 @@ export function LoginView({
                   onChange={(e) => handleOtpChange(idx, e.target.value)}
                   onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                   aria-label={`OTP digit ${idx + 1}`}
-                  className="h-12 sm:h-13 w-full rounded-xl border-2 border-slate-200 bg-slate-50 text-center text-lg sm:text-xl font-extrabold text-[#141728] outline-none transition focus:border-[#FC8019] focus:bg-white focus:ring-3 focus:ring-[#FC8019]/15"
+                  className="h-11 sm:h-13 w-full rounded-xl border-2 border-slate-200 bg-slate-50 text-center text-base sm:text-xl font-extrabold text-[#141728] outline-none transition focus:border-[#FC8019] focus:bg-white focus:ring-3 focus:ring-[#FC8019]/15"
                 />
               ))}
             </div>
@@ -1302,7 +1355,7 @@ export function LoginView({
 
   if (variant === "modal") {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs">
         {liveOtpBanner}
         {card}
       </div>
@@ -1310,7 +1363,7 @@ export function LoginView({
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[#131629] px-4 py-10">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip bg-[#131629] px-4 py-8 sm:py-10">
       {liveOtpBanner}
       {card}
     </div>

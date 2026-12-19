@@ -14,7 +14,7 @@ interface MenuCardProps {
   onViewReviews?: (item: MenuItemDTO) => void;
 }
 
-export function MenuCard({
+export const MenuCard = React.memo(function MenuCard({
   item,
   quantity,
   onAdd,
@@ -37,6 +37,8 @@ export function MenuCard({
           <img
             src={imageSrc}
             alt={item.name}
+            loading="lazy"
+            decoding="async"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
@@ -150,4 +152,4 @@ export function MenuCard({
       </div>
     </div>
   );
-}
+});

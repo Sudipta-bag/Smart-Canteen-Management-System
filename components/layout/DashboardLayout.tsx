@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { AlertCircle, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { AppFooter } from "./AppFooter";
 import { ACTION_ERROR_EVENT } from "@/lib/actionFeedback";
 
 interface DashboardLayoutProps {
@@ -36,18 +37,18 @@ export function DashboardLayout({
   }, []);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#F8F9FC]">
+    <div className="flex min-h-dvh lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible bg-[#F8F9FC]">
       <Sidebar
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
       />
-      <div className="flex h-full min-w-0 flex-1 flex-col overflow-y-auto">
+      <div className="flex min-h-dvh lg:h-full min-w-0 flex-1 flex-col lg:overflow-y-auto print:h-auto print:overflow-visible">
         <Header
           title={title}
           subtitle={subtitle}
           onOpenMobileSidebar={() => setMobileOpen(true)}
         />
-        <main className="flex-1 p-4 sm:p-6">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 p-3.5 sm:p-6">
           {actionError && (
             <div
               role="alert"
@@ -69,6 +70,7 @@ export function DashboardLayout({
           )}
           {children}
         </main>
+        <AppFooter compact />
       </div>
     </div>
   );

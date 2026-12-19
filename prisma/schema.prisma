@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -65,24 +65,29 @@ model Branch {
   image           String?
   contactPhone    String?
   prepTimeLabel   String      @default("10-15 mins")
-  acceptDineIn    Boolean     @default(true)
-  acceptTakeaway  Boolean     @default(true)
-  gstPercent      Float       @default(5)
-  packagingCharge Float       @default(0)
-  rating          Float       @default(0)
-  isOpen          Boolean     @default(true)
-  themeColor      String      @default("peach")
-  iconKey         String      @default("cafeteria")
-  openHours       String      @default("8:00 AM - 9:00 PM")
-  openTime        String      @default("08:00")
-  closeTime       String      @default("21:00")
-  menuItems      MenuItem[]
-  tables         Table[]
-  inventoryItems Inventory[]
-  managers       Customer[]
-  orders         Order[]
-  notifications  Notification[]
-  reviews        Review[]
+  acceptDineIn       Boolean     @default(true)
+  acceptTakeaway     Boolean     @default(true)
+  allowUpiPayment    Boolean     @default(true)
+  allowCashPayment   Boolean     @default(true)
+  merchantUpiId      String?
+  merchantPayeeName  String?
+  gstPercent         Float       @default(5)
+  packagingCharge    Float       @default(0)
+  rating             Float       @default(0)
+  isOpen             Boolean     @default(true)
+  themeColor         String      @default("peach")
+  iconKey            String      @default("cafeteria")
+  openHours          String      @default("8:00 AM - 9:00 PM")
+  openTime           String      @default("08:00")
+  closeTime          String      @default("21:00")
+  menuItems          MenuItem[]
+  tables             Table[]
+  inventoryItems     Inventory[]
+  managers           Customer[]
+  orders             Order[]
+  notifications      Notification[]
+  reviews            Review[]
+  upiCampaigns       UpiAppCampaign[]
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 }
@@ -298,6 +303,28 @@ model PaymentTransaction {
 
   @@index([customerId, createdAt])
   @@index([branchId, status])
+  @@index([upiApp, createdAt])
+}
+
+model UpiAppCampaign {
+  id             String   @id @default(cuid())
+  branchId       String?
+  branch         Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  upiApp         String
+  title          String
+  subtitle       String?
+  badgeText      String?
+  cashbackAmount Float    @default(0)
+  minOrderAmount Float    @default(0)
+  priorityBoost  Int      @default(0)
+  activeMonth    String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([upiApp, isActive])
+  @@index([activeMonth, isActive])
+  @@index([branchId, activeMonth, isActive])
 }
 
 model SupportTicket {

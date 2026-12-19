@@ -21,10 +21,10 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get("category") || undefined;
     const includeUnavailable = searchParams.get("all") === "true";
 
-    if (session?.role === "CANTEEN_MANAGER") {
+    if (session?.role === "CANTEEN_MANAGER" || session?.role === "CAFETERIA_STAFF") {
       if (!session.branchId) {
         return NextResponse.json(
-          { error: "Manager is not assigned to any canteen." },
+          { error: "Staff account is not assigned to any canteen." },
           { status: 403 }
         );
       }

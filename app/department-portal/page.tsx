@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { OrderStatus } from "@/components/orders/OrderStatus";
 import { OrderDTO } from "@/types/order";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
 
 interface DeptOverview {
@@ -54,7 +55,7 @@ export default function DepartmentPortalPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/auth/login", { cache: "no-store" }).then((r) => r.json()),
+      fetchAuthSession(),
       fetch("/api/department/overview", { cache: "no-store" }).then((r) =>
         r.ok ? r.json() : null
       ),

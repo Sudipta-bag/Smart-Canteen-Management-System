@@ -59,8 +59,12 @@ export async function GET() {
       }),
     ]);
 
-    const paidOrders = orders.filter((o) => o.paymentStatus === "PAID");
-    const unpaidOrders = orders.filter((o) => o.paymentStatus === "UNPAID");
+    const paidOrders = orders.filter(
+      (o) => o.paymentStatus === "PAID" && o.status !== "CANCELLED"
+    );
+    const unpaidOrders = orders.filter(
+      (o) => o.paymentStatus === "UNPAID" && o.status !== "CANCELLED"
+    );
 
     const paidRevenue = paidOrders.reduce((s, o) => s + o.totalAmount, 0);
     const pendingAmount = unpaidOrders.reduce((s, o) => s + o.totalAmount, 0);

@@ -22,6 +22,7 @@ import { SalesChart } from "@/components/dashboard/SalesChart";
 import { PopularItems } from "@/components/dashboard/PopularItems";
 import { Card } from "@/components/ui/Card";
 import { CanteenHoursCard } from "@/components/canteenx/CanteenHoursCard";
+import { fetchAuthSession } from "@/lib/clientCache";
 import { OrderDTO } from "@/types/order";
 import { SessionUser } from "@/types/user";
 
@@ -57,25 +58,25 @@ export default function DashboardPage() {
   const [user, setUser] = useState<SessionUser | null>(null);
 
   useEffect(() => {
-    const load = () =>
-      Promise.all([
-        fetch("/api/dashboard", { cache: "no-store" }).then((res) =>
-          res.ok ? res.json() : null
-        ),
-        fetch("/api/auth/login", { cache: "no-store" }).then((res) =>
-          res.json()
-        ),
-      ])
-        .then(([dashJson, authJson]) => {
+    fetchAuthSession().then((authJson) => {
+      if (authJson?.authenticated && authJson?.user) {
+        setUser(authJson.user);
+      }
+    });
+
+    const loadDashboard = () => {
+      fetch("/api/dashboard", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((dashJson) => {
           if (dashJson) setData(dashJson);
-          if (authJson?.authenticated && authJson?.user) {
-            setUser(authJson.user);
-          }
         })
         .catch((err) => console.error("Dashboard load error:", err));
+    };
 
-    load();
-    const interval = setInterval(load, 10000);
+    loadDashboard();
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") loadDashboard();
+    }, 15_000);
     return () => clearInterval(interval);
   }, []);
 
@@ -271,11 +272,17 @@ export default function DashboardPage() {
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-7">
-            <RecentOrders orders={data?.recentOrders ?? []} />
+            <RecentOrders
+              orders={data?.recentOrders ?? []}
+              branchName={isManager ? user?.branchName : null}
+            />
           </div>
           <div className="space-y-6 lg:col-span-5">
             <SalesChart branches={data?.branches ?? []} />
-            <PopularItems items={data?.popularItems ?? []} />
+            <PopularItems
+              items={data?.popularItems ?? []}
+              branchName={isManager ? user?.branchName : null}
+            />
           </div>
         </div>
       </div>

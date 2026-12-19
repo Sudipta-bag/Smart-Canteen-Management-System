@@ -6,11 +6,15 @@ import { TableCard } from "./TableCard";
 
 export function TableGrid({
   tables,
+  busyTableId,
   onStatusChange,
+  onEdit,
   onDelete,
 }: {
   tables: TableDTO[];
+  busyTableId?: string | null;
   onStatusChange?: (id: string, status: TableStatus) => void;
+  onEdit?: (table: TableDTO) => void;
   onDelete?: (id: string) => void;
 }) {
   return (
@@ -19,7 +23,9 @@ export function TableGrid({
         <TableCard
           key={table.id}
           table={table}
+          busy={busyTableId === table.id}
           onStatusChange={onStatusChange}
+          onEdit={onEdit}
           onDelete={onDelete}
         />
       ))}

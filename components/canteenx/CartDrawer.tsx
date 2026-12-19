@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { CartItem } from "@/types/menu";
 import { TableDTO } from "@/types/table";
 import { DishIllustration, VegIndicator } from "@/components/menu/FoodArtwork";
@@ -69,13 +70,13 @@ export function CartDrawer({
   const total = subtotal + gst + packaging;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50">
       {/* Backdrop click closes */}
       <div className="flex-1" onClick={onClose} />
 
-      <aside className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+      <aside className="flex h-dvh w-full max-w-md flex-col bg-white shadow-2xl">
         {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-slate-100 px-4 sm:px-5 py-3.5 sm:py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-[#141728]">
               <ShoppingBag className="h-5 w-5 text-[#F96D2F]" />
@@ -217,10 +218,10 @@ export function CartDrawer({
 
                 {orderType === "DINE_IN" && (
                   <div className="space-y-1.5">
-                    <select
+                    <Select
                       value={selectedTableId}
                       onChange={(e) => onSelectTableId(e.target.value)}
-                      className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#141728] outline-none focus:border-[#F96D2F]"
+                      className="h-10 rounded-xl text-xs"
                     >
                       <option value="">
                         {tables.some((t) => t.status === "AVAILABLE")
@@ -237,7 +238,7 @@ export function CartDrawer({
                           {t.status !== "AVAILABLE" ? ` — ${t.status}` : ""}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                     {selectedTableId && (
                       <p className="text-[11px] font-semibold text-emerald-600">
                         Table will be reserved automatically on payment confirmation.
@@ -260,7 +261,7 @@ export function CartDrawer({
 
         {/* Footer Totals & Proceed to Payment */}
         {items.length > 0 && (
-          <div className="border-t border-slate-200 bg-white px-5 py-4 space-y-3">
+          <div className="border-t border-slate-200 bg-white px-4 sm:px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3">
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between text-slate-500">
                 <span>Subtotal</span>

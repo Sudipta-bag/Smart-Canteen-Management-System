@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { normalizeIdentifier } from "@/lib/utils";
+
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
@@ -49,13 +52,69 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    const name = String(body?.name ?? "").trim();
+    if (!name) {
+      return NextResponse.json(
+        { error: "Customer name is required." },
+        { status: 400 }
+      );
+    }
+
+    let normalizedEmail: string | null = null;
+    if (body?.email && String(body.email).trim()) {
+      const check = normalizeIdentifier(String(body.email), "email");
+      if (!check.valid) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      normalizedEmail = check.normalized;
+    }
+
+    let normalizedPhone: string | null = null;
+    if (body?.phone && String(body.phone).trim()) {
+      const check = normalizeIdentifier(String(body.phone), "phone");
+      if (!check.valid) {
+        return NextResponse.json({ error: check.error }, { status: 400 });
+      }
+      normalizedPhone = check.normalized;
+    }
+
+    const studentOrStaffId = body?.studentOrStaffId
+      ? String(body.studentOrStaffId).trim()
+      : null;
+
+    const walletBalance =
+      body?.walletBalance !== undefined ? Number(body.walletBalance) : 500;
+    if (!Number.isFinite(walletBalance) || walletBalance < 0 || walletBalance > 100000) {
+      return NextResponse.json(
+        { error: "Wallet balance must be between ₹0 and ₹1,00,000." },
+        { status: 400 }
+      );
+    }
+
+    const existing = await prisma.customer.findFirst({
+      where: {
+        OR: [
+          ...(normalizedEmail ? [{ email: normalizedEmail }] : []),
+          ...(normalizedPhone ? [{ phone: normalizedPhone }] : []),
+          ...(studentOrStaffId ? [{ studentOrStaffId }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      return NextResponse.json(
+        { error: "An account with this email, phone, or ID already exists." },
+        { status: 400 }
+      );
+    }
+
     const customer = await prisma.customer.create({
       data: {
-        name: String(body.name),
-        email: body.email ? String(body.email) : null,
-        phone: body.phone ? String(body.phone) : null,
-        studentOrStaffId: body.studentOrStaffId ? String(body.studentOrStaffId) : null,
-        walletBalance: Number(body.walletBalance ?? 500),
+        name,
+        email: normalizedEmail,
+        phone: normalizedPhone,
+        studentOrStaffId,
+        walletBalance: Math.round(walletBalance * 100) / 100,
       },
       select: {
         id: true,

@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { notifyRoles } from "@/services/notificationService";
-
-export const dynamic = "force-dynamic";
 import {
   createInventoryItem,
   deleteInventoryItem,
@@ -11,6 +9,26 @@ import {
   getInventoryItemById,
   updateInventoryStock,
 } from "@/services/inventoryService";
+
+export const dynamic = "force-dynamic";
+
+async function validateBranchMenuItem(
+  menuItemId: string | null | undefined,
+  branchId: string
+): Promise<string | null> {
+  if (!menuItemId) return null;
+  const menu = await prisma.menuItem.findUnique({
+    where: { id: menuItemId },
+    select: { id: true, branchId: true, isArchived: true },
+  });
+  if (!menu || menu.isArchived) {
+    throw new Error("Linked menu dish not found.");
+  }
+  if (menu.branchId && menu.branchId !== branchId) {
+    throw new Error("Cannot link a dish from another canteen.");
+  }
+  return menu.id;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -80,34 +98,53 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const linkedMenuItemId = await validateBranchMenuItem(
+      body?.menuItemId ? String(body.menuItemId) : null,
+      session.branchId
+    );
+
     const item = await createInventoryItem({
       branchId: session.branchId,
       itemName,
-      sku: body.sku ? String(body.sku) : undefined,
+      sku: body.sku ? String(body.sku) : null,
       category: String(body.category || "General"),
-      quantity: Number(body.quantity || 0),
+      quantity: body.quantity !== undefined ? Number(body.quantity) : 0,
       unit: String(body.unit || "pcs"),
-      minThreshold: Number(body.minThreshold || 5),
-      costPerUnit: Number(body.costPerUnit || 0),
-      supplier: body.supplier ? String(body.supplier) : undefined,
+      minThreshold: body.minThreshold !== undefined ? Number(body.minThreshold) : 5,
+      costPerUnit: body.costPerUnit !== undefined ? Number(body.costPerUnit) : 0,
+      supplier: body.supplier ? String(body.supplier) : null,
+      menuItemId: linkedMenuItemId,
     });
 
     if (item.status === "LOW_STOCK" || item.status === "OUT_OF_STOCK") {
-      await notifyRoles({
-        accountTypes: ["CANTEEN_MANAGER", "CAFETERIA_STAFF"],
-        branchId: session.branchId,
-        scopeBranchId: session.branchId,
-        title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
-        message: `Remaining quantity: ${item.quantity} ${item.unit} (threshold: ${item.minThreshold} ${item.unit}).`,
-        category: "INVENTORY",
-        link: "/inventory",
-      });
+      await Promise.allSettled([
+        notifyRoles({
+          accountTypes: ["CANTEEN_MANAGER"],
+          branchId: session.branchId,
+          scopeBranchId: session.branchId,
+          title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
+          message: `Remaining quantity: ${item.quantity} ${item.unit} (threshold: ${item.minThreshold} ${item.unit}).`,
+          category: "INVENTORY",
+          link: "/inventory",
+        }),
+        notifyRoles({
+          accountTypes: ["CAFETERIA_STAFF"],
+          branchId: session.branchId,
+          scopeBranchId: session.branchId,
+          title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
+          message: `Remaining quantity: ${item.quantity} ${item.unit}. Check kitchen stock/menu availability.`,
+          category: "INVENTORY",
+          link: "/kitchen",
+        }),
+      ]);
     }
 
     return NextResponse.json({ item }, { status: 201 });
   } catch (error) {
     console.error("POST /api/inventory error:", error);
-    return NextResponse.json({ error: "Failed to add inventory item." }, { status: 500 });
+    const message =
+      error instanceof Error ? error.message : "Failed to add inventory item.";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }
 
@@ -140,11 +177,23 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    let linkedMenuItemId: string | null | undefined = undefined;
+    if (body.menuItemId !== undefined) {
+      linkedMenuItemId = await validateBranchMenuItem(
+        body.menuItemId ? String(body.menuItemId) : null,
+        session.branchId
+      );
+    }
+
     const item = await updateInventoryStock(existing.id, {
+      ...(body.delta !== undefined ? { delta: Number(body.delta) } : {}),
       ...(body.quantity !== undefined ? { quantity: Number(body.quantity) } : {}),
-      ...(body.itemName ? { itemName: String(body.itemName) } : {}),
-      ...(body.category ? { category: String(body.category) } : {}),
-      ...(body.unit ? { unit: String(body.unit) } : {}),
+      ...(body.itemName !== undefined ? { itemName: String(body.itemName) } : {}),
+      ...(body.sku !== undefined
+        ? { sku: body.sku ? String(body.sku) : null }
+        : {}),
+      ...(body.category !== undefined ? { category: String(body.category) } : {}),
+      ...(body.unit !== undefined ? { unit: String(body.unit) } : {}),
       ...(body.minThreshold !== undefined
         ? { minThreshold: Number(body.minThreshold) }
         : {}),
@@ -154,24 +203,42 @@ export async function PATCH(req: NextRequest) {
       ...(body.supplier !== undefined
         ? { supplier: body.supplier ? String(body.supplier) : null }
         : {}),
+      ...(linkedMenuItemId !== undefined ? { menuItemId: linkedMenuItemId } : {}),
     });
 
-    if (item.status === "LOW_STOCK" || item.status === "OUT_OF_STOCK") {
-      await notifyRoles({
-        accountTypes: ["CANTEEN_MANAGER", "CAFETERIA_STAFF"],
-        branchId: session.branchId,
-        scopeBranchId: session.branchId,
-        title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
-        message: `Updated stock: ${item.quantity} ${item.unit} (minimum threshold ${item.minThreshold} ${item.unit}).`,
-        category: "INVENTORY",
-        link: "/inventory",
-      });
+    if (
+      (item.status === "LOW_STOCK" || item.status === "OUT_OF_STOCK") &&
+      item.status !== existing.status
+    ) {
+      await Promise.allSettled([
+        notifyRoles({
+          accountTypes: ["CANTEEN_MANAGER"],
+          branchId: session.branchId,
+          scopeBranchId: session.branchId,
+          title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
+          message: `Updated stock: ${item.quantity} ${item.unit} (minimum threshold ${item.minThreshold} ${item.unit}).`,
+          category: "INVENTORY",
+          link: "/inventory",
+        }),
+        notifyRoles({
+          accountTypes: ["CAFETERIA_STAFF"],
+          branchId: session.branchId,
+          scopeBranchId: session.branchId,
+          title: `${item.status === "OUT_OF_STOCK" ? "Out of Stock" : "Low Stock Alert"}: ${item.itemName}`,
+          message: `Updated stock: ${item.quantity} ${item.unit}. Check kitchen menu availability.`,
+          category: "INVENTORY",
+          link: "/kitchen",
+        }),
+      ]);
     }
 
     return NextResponse.json({ item });
   } catch (error) {
     console.error("PATCH /api/inventory error:", error);
-    return NextResponse.json({ error: "Failed to update inventory." }, { status: 500 });
+    const message =
+      error instanceof Error ? error.message : "Failed to update inventory.";
+    const status = message === "Inventory item not found." ? 404 : 400;
+    return NextResponse.json({ error: message }, { status });
   }
 }
 

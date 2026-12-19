@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   ChefHat,
   Info,
   ReceiptIndianRupee,
+  RefreshCw,
   Shield,
   ShoppingBag,
   Trash2,
@@ -150,13 +151,18 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
   const [authorized, setAuthorized] = useState(true);
   const [notifications, setNotifications] = useState<NotificationDTO[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [filterTab, setFilterTab] = useState<"ALL" | "UNREAD">("ALL");
   const [loading, setLoading] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const hasInitializedRef = useRef(false);
   const prevTopIdRef = useRef<string | null>(null);
   const prevUnreadRef = useRef<number>(0);
+  const lastFetchedMsRef = useRef<number>(0);
 
   const ensureAudioContext = useCallback(() => {
     if (typeof window === "undefined") return null;
@@ -200,56 +206,79 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
     };
   }, [ensureAudioContext]);
 
-  const loadNotifications = useCallback(async () => {
-    try {
-      const res = await fetch("/api/notifications", { cache: "no-store" });
-      if (res.status === 401) {
-        setAuthorized(false);
+  const loadNotifications = useCallback(
+    async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastFetchedMsRef.current < 4000) {
         return;
       }
-      if (!res.ok) return;
-      setAuthorized(true);
-      const data = await res.json();
-      const nextList: NotificationDTO[] = Array.isArray(data.notifications)
-        ? data.notifications
-        : [];
-      const nextUnread =
-        typeof data.unreadCount === "number" ? data.unreadCount : 0;
-
-      const latest = nextList[0] ?? null;
-      if (hasInitializedRef.current) {
-        const isNewTop = latest && latest.id !== prevTopIdRef.current && !latest.isRead;
-        const unreadGrew = nextUnread > prevUnreadRef.current;
-        if (isNewTop || unreadGrew) {
-          playNotificationSound(latest?.category);
+      lastFetchedMsRef.current = now;
+      try {
+        const res = await fetch("/api/notifications", { cache: "no-store" });
+        if (res.status === 401) {
+          setAuthorized(false);
+          setOpen(false);
+          setNotifications([]);
+          setUnreadCount(0);
+          return;
         }
-      } else {
-        hasInitializedRef.current = true;
+        if (!res.ok) return;
+        setAuthorized(true);
+        const data = await res.json();
+        const nextList: NotificationDTO[] = Array.isArray(data.notifications)
+          ? data.notifications
+          : [];
+        const nextUnread =
+          typeof data.unreadCount === "number" ? data.unreadCount : 0;
+
+        const latest = nextList[0] ?? null;
+        if (hasInitializedRef.current) {
+          const isNewTop =
+            latest && latest.id !== prevTopIdRef.current && !latest.isRead;
+          const unreadGrew = nextUnread > prevUnreadRef.current;
+          if (isNewTop || unreadGrew) {
+            playNotificationSound(latest?.category);
+          }
+        } else {
+          hasInitializedRef.current = true;
+        }
+
+        prevTopIdRef.current = latest?.id ?? null;
+        prevUnreadRef.current = nextUnread;
+
+        setNotifications(nextList);
+        setUnreadCount(nextUnread);
+        setActionError(null);
+      } catch {
+        // ignore transient polling failure
       }
-
-      prevTopIdRef.current = latest?.id ?? null;
-      prevUnreadRef.current = nextUnread;
-
-      setNotifications(nextList);
-      setUnreadCount(nextUnread);
-    } catch {
-      // ignore transient polling failure
-    }
-  }, [playNotificationSound]);
+    },
+    [playNotificationSound]
+  );
 
   useEffect(() => {
-    loadNotifications();
-    const timer = setInterval(loadNotifications, 5000);
-    const onFocus = () => loadNotifications();
+    loadNotifications(true);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadNotifications(false);
+      }
+    }, 15_000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") loadNotifications();
+      if (document.visibilityState === "visible") loadNotifications(false);
     };
-    window.addEventListener("focus", onFocus);
+    const onAuthChanged = () => {
+      hasInitializedRef.current = false;
+      prevTopIdRef.current = null;
+      prevUnreadRef.current = 0;
+      lastFetchedMsRef.current = 0;
+      loadNotifications(true);
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("canteen-auth-changed", onAuthChanged);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("canteen-auth-changed", onAuthChanged);
     };
   }, [loadNotifications]);
 
@@ -274,6 +303,13 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
     };
   }, [open]);
 
+  const visibleNotifications = useMemo(() => {
+    if (filterTab === "UNREAD") {
+      return notifications.filter((n) => !n.isRead);
+    }
+    return notifications;
+  }, [notifications, filterTab]);
+
   if (!authorized) {
     return null;
   }
@@ -282,10 +318,18 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
     const next = !open;
     setOpen(next);
     if (next) {
+      setActionError(null);
       setLoading(true);
-      await loadNotifications();
+      await loadNotifications(true);
       setLoading(false);
     }
+  }
+
+  async function handleRefresh() {
+    setActionError(null);
+    setLoading(true);
+    await loadNotifications(true);
+    setLoading(false);
   }
 
   async function handleNotificationClick(n: NotificationDTO) {
@@ -307,7 +351,7 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
           }
         }
       } catch {
-        // revert not critical on navigation
+        // non-blocking on navigation
       }
     }
 
@@ -324,32 +368,74 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
   }
 
   async function handleMarkAllRead() {
-    if (unreadCount === 0) return;
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadCount(0);
+    if (unreadCount === 0 || busyAction) return;
+    setActionError(null);
+    setBusyAction(true);
     try {
-      await fetch("/api/notifications", {
+      const res = await fetch("/api/notifications", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ markAll: true }),
       });
+      if (!res.ok) {
+        setActionError("Unable to mark notifications as read.");
+        await loadNotifications(true);
+        return;
+      }
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
     } catch {
-      loadNotifications();
+      setActionError("Network error while updating notifications.");
+      loadNotifications(true);
+    } finally {
+      setBusyAction(false);
     }
   }
 
   async function handleClearRead() {
-    setNotifications((prev) => prev.filter((n) => !n.isRead));
+    if (busyAction) return;
+    setActionError(null);
+    setBusyAction(true);
     try {
-      await fetch("/api/notifications?clearRead=true", { method: "DELETE" });
-      await loadNotifications();
+      const res = await fetch("/api/notifications?clearRead=true", {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setActionError("Unable to clear read notifications.");
+        return;
+      }
+      await loadNotifications(true);
     } catch {
-      loadNotifications();
+      setActionError("Network error while clearing notifications.");
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleClearAll() {
+    if (notifications.length === 0 || busyAction) return;
+    setActionError(null);
+    setBusyAction(true);
+    try {
+      const res = await fetch("/api/notifications", { method: "DELETE" });
+      if (!res.ok) {
+        setActionError("Unable to clear all notifications.");
+        return;
+      }
+      setNotifications([]);
+      setUnreadCount(0);
+      prevTopIdRef.current = null;
+      prevUnreadRef.current = 0;
+    } catch {
+      setActionError("Network error while clearing notifications.");
+    } finally {
+      setBusyAction(false);
     }
   }
 
   async function handleDeleteOne(e: React.MouseEvent, id: string) {
     e.stopPropagation();
+    setActionError(null);
     const removed = notifications.find((n) => n.id === id);
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     if (removed && !removed.isRead) {
@@ -359,14 +445,18 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
       const res = await fetch(`/api/notifications?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data.unreadCount === "number") {
-          setUnreadCount(data.unreadCount);
-        }
+      if (!res.ok) {
+        setActionError("Unable to delete notification.");
+        await loadNotifications(true);
+        return;
+      }
+      const data = await res.json();
+      if (typeof data.unreadCount === "number") {
+        setUnreadCount(data.unreadCount);
       }
     } catch {
-      loadNotifications();
+      setActionError("Network error while deleting notification.");
+      loadNotifications(true);
     }
   }
 
@@ -377,6 +467,7 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
       <button
         type="button"
         onClick={toggleOpen}
+        aria-expanded={open}
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ""}`}
         title="Notifications"
         className={`relative flex h-9 w-9 items-center justify-center rounded-xl border transition cursor-pointer ${
@@ -394,7 +485,7 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
       </button>
 
       {open && (
-        <div className="fixed inset-x-3 top-16 z-50 sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-96 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="absolute right-0 top-full mt-2 z-50 w-[min(calc(100vw-24px),24rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-3">
             <div className="flex items-center gap-2">
@@ -409,6 +500,18 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
             </div>
 
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={loading}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer disabled:opacity-50"
+                title="Refresh notifications"
+                aria-label="Refresh notifications"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -427,8 +530,16 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
                     ? "text-emerald-600 hover:bg-emerald-50"
                     : "text-slate-400 hover:bg-slate-200/70 hover:text-slate-600"
                 }`}
-                title={soundEnabled ? "Sound alerts ON (click to mute)" : "Sound alerts muted (click to enable & test)"}
-                aria-label={soundEnabled ? "Mute notification sound" : "Enable notification sound"}
+                title={
+                  soundEnabled
+                    ? "Sound alerts ON (click to mute)"
+                    : "Sound alerts muted (click to enable & test)"
+                }
+                aria-label={
+                  soundEnabled
+                    ? "Mute notification sound"
+                    : "Enable notification sound"
+                }
               >
                 {soundEnabled ? (
                   <Volume2 className="h-3.5 w-3.5" />
@@ -436,28 +547,6 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
                   <VolumeX className="h-3.5 w-3.5" />
                 )}
               </button>
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleMarkAllRead}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-[#F96D2F] transition hover:bg-[#FFF1EA] cursor-pointer"
-                  title="Mark all as read"
-                >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  <span>Mark all read</span>
-                </button>
-              )}
-              {hasReadItems && (
-                <button
-                  type="button"
-                  onClick={handleClearRead}
-                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 cursor-pointer"
-                  title="Clear read notifications"
-                  aria-label="Clear read notifications"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -469,19 +558,91 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
             </div>
           </div>
 
+          {/* Filter & Actions Bar */}
+          {notifications.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2 text-[11px]">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setFilterTab("ALL")}
+                  className={`cursor-pointer rounded-lg px-2 py-1 font-bold transition ${
+                    filterTab === "ALL"
+                      ? "bg-[#141728] text-white"
+                      : "text-slate-500 hover:bg-slate-100"
+                  }`}
+                >
+                  All ({notifications.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterTab("UNREAD")}
+                  className={`cursor-pointer rounded-lg px-2 py-1 font-bold transition ${
+                    filterTab === "UNREAD"
+                      ? "bg-[#F96D2F] text-white"
+                      : "text-slate-500 hover:bg-slate-100"
+                  }`}
+                >
+                  Unread ({unreadCount})
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleMarkAllRead}
+                    className="inline-flex items-center gap-1 font-bold text-[#F96D2F] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    <span>Mark read</span>
+                  </button>
+                )}
+                {hasReadItems && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={handleClearRead}
+                    className="font-semibold text-slate-500 hover:text-slate-800 cursor-pointer disabled:opacity-50"
+                  >
+                    Clear read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={handleClearAll}
+                  className="inline-flex items-center gap-0.5 font-semibold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                  title="Delete all notifications"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Clear all</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {actionError && (
+            <div className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-[11px] font-semibold text-rose-700">
+              {actionError}
+            </div>
+          )}
+
           {/* Notification List */}
           <div className="max-h-[380px] divide-y divide-slate-100 overflow-y-auto">
             {loading && notifications.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-400">
                 Loading notifications...
               </div>
-            ) : notifications.length === 0 ? (
+            ) : visibleNotifications.length === 0 ? (
               <div className="px-6 py-10 text-center">
                 <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                   <Bell className="h-5 w-5" />
                 </div>
                 <p className="text-xs font-bold text-slate-700">
-                  You&apos;re all caught up
+                  {filterTab === "UNREAD"
+                    ? "No unread notifications"
+                    : "You're all caught up"}
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
                   Live updates for orders, kitchen readiness, wallet recharges,
@@ -489,7 +650,7 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
                 </p>
               </div>
             ) : (
-              notifications.map((n) => (
+              visibleNotifications.map((n) => (
                 <div
                   key={n.id}
                   role="button"
@@ -540,11 +701,11 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
                     <button
                       type="button"
                       onClick={(e) => handleDeleteOne(e, n.id)}
-                      className="rounded p-0.5 text-slate-300 opacity-0 transition hover:bg-slate-200 hover:text-slate-600 group-hover:opacity-100 cursor-pointer"
+                      className="rounded p-0.5 text-slate-400 sm:text-slate-300 sm:opacity-0 transition hover:bg-slate-200 hover:text-slate-600 sm:group-hover:opacity-100 cursor-pointer"
                       aria-label="Dismiss notification"
                       title="Dismiss"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>

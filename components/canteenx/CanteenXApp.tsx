@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -21,7 +21,14 @@ import { CategoryFilter } from "@/components/menu/CategoryFilter";
 import { MenuGrid } from "@/components/menu/MenuGrid";
 import { Modal } from "@/components/ui/Modal";
 import { Badge } from "@/components/ui/Badge";
+import {
+  fetchAuthSession,
+  fetchJsonCached,
+  invalidateClientCache,
+  updateCachedAuthSession,
+} from "@/lib/clientCache";
 import { CanteenNavbar } from "./CanteenNavbar";
+import { AppFooter } from "@/components/layout/AppFooter";
 import { LandingView } from "./LandingView";
 import { BranchSelector } from "./BranchSelector";
 import { CartDrawer } from "./CartDrawer";
@@ -31,6 +38,34 @@ import { OrderReviewModal, ReviewSubmitResponse } from "./OrderReviewPanel";
 import { ReviewsModalTarget, ReviewsSheetModal } from "./ReviewsSheetModal";
 
 type FlowStep = "branches" | "menu" | "payment" | "coupon";
+
+interface CxHistoryState {
+  cxStep?: FlowStep;
+  branchId?: string | null;
+  cartOpen?: boolean;
+  myOrdersOpen?: boolean;
+  reviewOrderId?: string | null;
+  reviewsModal?: ReviewsModalTarget | null;
+  couponOrderNumber?: string | null;
+}
+
+function buildStepUrl(nextStep: FlowStep, branch?: BranchDTO | null, orderNumber?: string | null) {
+  if (typeof window === "undefined") return "/";
+  const url = new URL(window.location.href);
+  url.searchParams.delete("branch");
+  url.searchParams.delete("step");
+  url.searchParams.delete("order");
+  url.searchParams.delete("myOrders");
+  if (nextStep === "menu" && branch) {
+    url.searchParams.set("branch", branch.slug || branch.id);
+  } else if (nextStep === "payment" && branch) {
+    url.searchParams.set("branch", branch.slug || branch.id);
+    url.searchParams.set("step", "payment");
+  } else if (nextStep === "coupon" && orderNumber) {
+    url.searchParams.set("order", orderNumber);
+  }
+  return `${url.pathname}${url.search}`;
+}
 
 export function CanteenXApp() {
   const router = useRouter();
@@ -76,6 +111,104 @@ export function CanteenXApp() {
     maintenanceMessage: "",
     allowReviews: true,
   });
+
+  const branchesRef = useRef<BranchDTO[]>([]);
+  branchesRef.current = branches;
+  const selectedBranchRef = useRef<BranchDTO | null>(null);
+  selectedBranchRef.current = selectedBranch;
+  const myOrdersRef = useRef<OrderDTO[]>([]);
+  myOrdersRef.current = myOrders;
+  const stepRef = useRef<FlowStep>("branches");
+  stepRef.current = step;
+  const userRef = useRef<SessionUser | null>(null);
+  userRef.current = user;
+  const branchMenuCacheRef = useRef<
+    Map<string, { items: MenuItemDTO[]; tables: TableDTO[] }>
+  >(new Map());
+  const lastSyncMsRef = useRef<number>(0);
+  const placingOrderLockRef = useRef(false);
+  const checkoutKeyRef = useRef<string>("");
+
+  const loadBranchMenuAndTables = useCallback(async (branch: BranchDTO) => {
+    const cached = branchMenuCacheRef.current.get(branch.id);
+    if (cached) {
+      setBranchMenuItems(cached.items);
+      setTables(cached.tables);
+      setLoadingMenu(false);
+    } else {
+      setLoadingMenu(true);
+    }
+    try {
+      const [menuRes, tableRes] = await Promise.all([
+        fetch(`/api/menu?branchId=${encodeURIComponent(branch.id)}&all=true`, {
+          cache: "no-store",
+        }),
+        fetch(`/api/tables?branchId=${encodeURIComponent(branch.id)}`, {
+          cache: "no-store",
+        }),
+      ]);
+      const [data, tableData] = await Promise.all([
+        menuRes.json(),
+        tableRes.json(),
+      ]);
+      const items = Array.isArray(data.items) ? data.items : [];
+      const nextTables = Array.isArray(tableData.tables) ? tableData.tables : [];
+      branchMenuCacheRef.current.set(branch.id, { items, tables: nextTables });
+      setBranchMenuItems(items);
+      setTables(nextTables);
+      if (Array.isArray(data.branches)) {
+        const freshBranch = data.branches.find((b: BranchDTO) => b.id === branch.id);
+        if (freshBranch) setSelectedBranch(freshBranch);
+      }
+    } catch {
+      if (!cached) {
+        setBranchMenuItems([]);
+        setTables([]);
+      }
+    } finally {
+      setLoadingMenu(false);
+    }
+  }, []);
+
+  const pushCxHistory = useCallback(
+    (nextState: CxHistoryState, nextUrl?: string) => {
+      if (typeof window === "undefined") return;
+      const merged: CxHistoryState = {
+        cxStep: nextState.cxStep ?? stepRef.current,
+        branchId:
+          nextState.branchId !== undefined
+            ? nextState.branchId
+            : selectedBranchRef.current?.id ?? null,
+        cartOpen: Boolean(nextState.cartOpen),
+        myOrdersOpen: Boolean(nextState.myOrdersOpen),
+        reviewOrderId: nextState.reviewOrderId ?? null,
+        reviewsModal: nextState.reviewsModal ?? null,
+        couponOrderNumber: nextState.couponOrderNumber ?? null,
+      };
+      window.history.pushState(merged, "", nextUrl ?? window.location.href);
+    },
+    []
+  );
+
+  const replaceCxHistory = useCallback(
+    (nextState: CxHistoryState, nextUrl?: string) => {
+      if (typeof window === "undefined") return;
+      const merged: CxHistoryState = {
+        cxStep: nextState.cxStep ?? stepRef.current,
+        branchId:
+          nextState.branchId !== undefined
+            ? nextState.branchId
+            : selectedBranchRef.current?.id ?? null,
+        cartOpen: Boolean(nextState.cartOpen),
+        myOrdersOpen: Boolean(nextState.myOrdersOpen),
+        reviewOrderId: nextState.reviewOrderId ?? null,
+        reviewsModal: nextState.reviewsModal ?? null,
+        couponOrderNumber: nextState.couponOrderNumber ?? null,
+      };
+      window.history.replaceState(merged, "", nextUrl ?? window.location.href);
+    },
+    []
+  );
 
   const redirectForRole = useCallback(
     (loggedUser: SessionUser): boolean => {
@@ -130,24 +263,30 @@ export function CanteenXApp() {
 
   const loadSessionAndCatalog = useCallback(async () => {
     try {
-      const [sessionRes, menuRes, settingsRes] = await Promise.all([
-        fetch("/api/auth/login", { cache: "no-store" }),
-        fetch("/api/menu", { cache: "no-store" }),
-        fetch("/api/settings", { cache: "no-store" }),
+      const [sessionData, menuData, sd] = await Promise.all([
+        fetchAuthSession(),
+        fetchJsonCached<{ branches?: BranchDTO[] }>("/api/menu", 10_000).catch(
+          () => ({ branches: [] })
+        ),
+        fetchJsonCached<{
+          settings?: {
+            allowUpiPayment?: boolean;
+            allowCashPayment?: boolean;
+            orderingEnabled?: boolean;
+            maintenanceMessage?: string;
+            allowReviews?: boolean;
+          };
+        }>("/api/settings", 30_000).catch(() => null),
       ]);
-      if (settingsRes.ok) {
-        const sd = await settingsRes.json();
-        if (sd?.settings) {
-          setPlatformSettings({
-            allowUpiPayment: sd.settings.allowUpiPayment ?? true,
-            allowCashPayment: sd.settings.allowCashPayment ?? true,
-            orderingEnabled: sd.settings.orderingEnabled ?? true,
-            maintenanceMessage: sd.settings.maintenanceMessage ?? "",
-            allowReviews: sd.settings.allowReviews ?? true,
-          });
-        }
+      if (sd?.settings) {
+        setPlatformSettings({
+          allowUpiPayment: sd.settings.allowUpiPayment ?? true,
+          allowCashPayment: sd.settings.allowCashPayment ?? true,
+          orderingEnabled: sd.settings.orderingEnabled ?? true,
+          maintenanceMessage: sd.settings.maintenanceMessage ?? "",
+          allowReviews: sd.settings.allowReviews ?? true,
+        });
       }
-      const sessionData = await sessionRes.json();
       if (sessionData.authenticated && sessionData.user) {
         const loggedUser: SessionUser = sessionData.user;
         if (redirectForRole(loggedUser)) {
@@ -166,46 +305,167 @@ export function CanteenXApp() {
         }
       }
 
-      const menuData = await menuRes.json();
-      if (Array.isArray(menuData.branches)) {
-        setBranches(menuData.branches);
+      const loadedBranches: BranchDTO[] = Array.isArray(menuData.branches)
+        ? menuData.branches
+        : [];
+      setBranches(loadedBranches);
+
+      // Restore deep-linked canteen if ?branch=... is present and user is signed in
+      if (
+        typeof window !== "undefined" &&
+        sessionData.authenticated &&
+        sessionData.user
+      ) {
+        const params = new URLSearchParams(window.location.search);
+        const branchParam = params.get("branch");
+        const matchedBranch = branchParam
+          ? loadedBranches.find(
+              (b) =>
+                (b.slug === branchParam || b.id === branchParam) && b.isOpen
+            )
+          : undefined;
+
+        if (matchedBranch) {
+          setSelectedBranch(matchedBranch);
+          setOrderType(
+            matchedBranch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN"
+          );
+          setStep("menu");
+          window.history.replaceState(
+            { cxStep: "menu", branchId: matchedBranch.id } satisfies CxHistoryState,
+            "",
+            buildStepUrl("menu", matchedBranch)
+          );
+          loadBranchMenuAndTables(matchedBranch);
+        } else if (!window.history.state?.cxStep) {
+          window.history.replaceState(
+            {
+              cxStep: "branches",
+              branchId: null,
+              myOrdersOpen: params.get("myOrders") === "1",
+            } satisfies CxHistoryState,
+            "",
+            window.location.href
+          );
+        }
       }
     } catch (error) {
       console.error("Failed to initialize CanteenX:", error);
     } finally {
       setLoadingInitial(false);
     }
-  }, [redirectForRole]);
+  }, [redirectForRole, loadBranchMenuAndTables]);
 
   useEffect(() => {
     loadSessionAndCatalog();
   }, [loadSessionAndCatalog]);
 
-  const syncLiveStorefront = useCallback(async () => {
-    if (!user) return;
+  // Listen to Mobile Back Gesture / Browser Back & Forward buttons
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (!userRef.current) return;
+      const state = (event.state || {}) as CxHistoryState;
+      const targetStep: FlowStep = state.cxStep || "branches";
+
+      // Sync overlay modals/drawers first
+      setCartOpen(Boolean(state.cartOpen));
+      setMyOrdersOpen(Boolean(state.myOrdersOpen));
+      setReviewsModalTarget(state.reviewsModal ?? null);
+
+      if (state.reviewOrderId) {
+        const matchOrder = myOrdersRef.current.find(
+          (o) => o.id === state.reviewOrderId
+        );
+        setReviewOrderTarget(matchOrder ?? null);
+      } else {
+        setReviewOrderTarget(null);
+      }
+
+      if (targetStep === "branches") {
+        setSearchQuery("");
+        setPaymentError(null);
+        setStep("branches");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+
+      if (targetStep === "menu") {
+        setPaymentError(null);
+        if (state.branchId && selectedBranchRef.current?.id !== state.branchId) {
+          const matchBranch = branchesRef.current.find(
+            (b) => b.id === state.branchId
+          );
+          if (matchBranch) {
+            setSelectedBranch(matchBranch);
+            setOrderType(
+              matchBranch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN"
+            );
+            setActiveCategory("All");
+            setSearchQuery("");
+            setVegOnly(false);
+            loadBranchMenuAndTables(matchBranch);
+          } else {
+            setStep("branches");
+            return;
+          }
+        }
+        setStep("menu");
+        return;
+      }
+
+      if (targetStep === "payment") {
+        setStep("payment");
+        return;
+      }
+
+      if (targetStep === "coupon") {
+        setStep("coupon");
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [loadBranchMenuAndTables]);
+
+  const syncLiveStorefront = useCallback(async (force = false) => {
+    const activeUser = userRef.current;
+    const activeStep = stepRef.current;
+    const activeBranch = selectedBranchRef.current;
+    if (!activeUser) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastSyncMsRef.current < 4000) {
+      return;
+    }
+    lastSyncMsRef.current = now;
+
     try {
-      if (step === "branches") {
+      if (activeStep === "branches") {
         const res = await fetch("/api/menu", { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data.branches)) {
           setBranches(data.branches);
         }
-      } else if (step === "menu" && selectedBranch) {
+      } else if (activeStep === "menu" && activeBranch) {
         const [menuRes, tableRes] = await Promise.all([
-          fetch(`/api/menu?branchId=${encodeURIComponent(selectedBranch.id)}&all=true`, {
+          fetch(`/api/menu?branchId=${encodeURIComponent(activeBranch.id)}&all=true`, {
             cache: "no-store",
           }),
-          fetch(`/api/tables?branchId=${encodeURIComponent(selectedBranch.id)}`, {
+          fetch(`/api/tables?branchId=${encodeURIComponent(activeBranch.id)}`, {
             cache: "no-store",
           }),
         ]);
+        let nextItemsForCache: MenuItemDTO[] | null = null;
+        let nextTablesForCache: TableDTO[] | null = null;
         if (menuRes.ok) {
           const data = await menuRes.json();
           if (Array.isArray(data.branches)) {
             setBranches(data.branches);
             const updatedBranch = data.branches.find(
-              (b: BranchDTO) => b.id === selectedBranch.id
+              (b: BranchDTO) => b.id === activeBranch.id
             );
             if (updatedBranch) {
               setSelectedBranch(updatedBranch);
@@ -213,6 +473,7 @@ export function CanteenXApp() {
           }
           if (Array.isArray(data.items)) {
             const liveItems: MenuItemDTO[] = data.items;
+            nextItemsForCache = liveItems;
             setBranchMenuItems(liveItems);
             const itemMap = new Map(liveItems.map((i) => [i.id, i]));
             setCart((prev) =>
@@ -230,6 +491,7 @@ export function CanteenXApp() {
           const tableData = await tableRes.json();
           if (Array.isArray(tableData.tables)) {
             const liveTables: TableDTO[] = tableData.tables;
+            nextTablesForCache = liveTables;
             setTables(liveTables);
             setSelectedTableId((prevId) => {
               if (!prevId) return "";
@@ -238,69 +500,102 @@ export function CanteenXApp() {
             });
           }
         }
+        if (nextItemsForCache && nextTablesForCache) {
+          branchMenuCacheRef.current.set(activeBranch.id, {
+            items: nextItemsForCache,
+            tables: nextTablesForCache,
+          });
+        }
       }
     } catch {
       // ignore transient background poll errors
     }
-  }, [user, step, selectedBranch]);
+  }, []);
 
   useEffect(() => {
     if (!user || (step !== "branches" && step !== "menu")) return;
-    const interval = setInterval(syncLiveStorefront, 5000);
-    const onFocus = () => syncLiveStorefront();
+    const interval = setInterval(() => syncLiveStorefront(false), 15_000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") syncLiveStorefront();
+      if (document.visibilityState === "visible") syncLiveStorefront(false);
     };
-    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [user, step, syncLiveStorefront]);
 
-  async function handleSelectBranch(branch: BranchDTO) {
-    if (!branch.isOpen) return;
-    setSelectedBranch(branch);
-    setOrderType(branch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN");
-    setActiveCategory("All");
-    setSearchQuery("");
-    setVegOnly(false);
-    setCart([]);
-    setLoadingMenu(true);
-    setStep("menu");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-
-    try {
-      const [menuRes, tableRes] = await Promise.all([
-        fetch(`/api/menu?branchId=${encodeURIComponent(branch.id)}&all=true`, {
-          cache: "no-store",
-        }),
-        fetch(`/api/tables?branchId=${encodeURIComponent(branch.id)}`, {
-          cache: "no-store",
-        }),
-      ]);
-      const data = await menuRes.json();
-      setBranchMenuItems(Array.isArray(data.items) ? data.items : []);
-      if (Array.isArray(data.branches)) {
-        const freshBranch = data.branches.find((b: BranchDTO) => b.id === branch.id);
-        if (freshBranch) setSelectedBranch(freshBranch);
-      }
-      const tableData = await tableRes.json();
-      setTables(Array.isArray(tableData.tables) ? tableData.tables : []);
+  const handleSelectBranch = useCallback(
+    async (branch: BranchDTO) => {
+      if (!branch.isOpen) return;
+      setSelectedBranch(branch);
+      setOrderType(branch.acceptTakeaway !== false ? "TAKEAWAY" : "DINE_IN");
+      setActiveCategory("All");
+      setSearchQuery("");
+      setVegOnly(false);
+      setCart([]);
       setSelectedTableId("");
-    } catch {
-      setBranchMenuItems([]);
-      setTables([]);
-    } finally {
-      setLoadingMenu(false);
+      setStep("menu");
+      pushCxHistory(
+        { cxStep: "menu", branchId: branch.id },
+        buildStepUrl("menu", branch)
+      );
+      window.scrollTo(0, 0);
+      await loadBranchMenuAndTables(branch);
+    },
+    [loadBranchMenuAndTables, pushCxHistory]
+  );
+
+  function handleBackToBranches() {
+    if (
+      typeof window !== "undefined" &&
+      window.history.state?.cxStep === "menu" &&
+      window.history.length > 1
+    ) {
+      window.history.back();
+      return;
     }
+    setSearchQuery("");
+    setCartOpen(false);
+    setStep("branches");
+    replaceCxHistory({ cxStep: "branches", branchId: null }, "/");
+    syncLiveStorefront();
+  }
+
+  function handleBackToMenu() {
+    if (
+      typeof window !== "undefined" &&
+      window.history.state?.cxStep === "payment" &&
+      window.history.length > 1
+    ) {
+      window.history.back();
+      return;
+    }
+    setPaymentError(null);
+    setStep("menu");
+    replaceCxHistory(
+      { cxStep: "menu", branchId: selectedBranch?.id ?? null },
+      buildStepUrl("menu", selectedBranch)
+    );
+  }
+
+  function handleOpenCart() {
+    setCartOpen(true);
+    pushCxHistory({ cxStep: step, cartOpen: true });
+  }
+
+  function handleCloseCart() {
+    if (typeof window !== "undefined" && window.history.state?.cartOpen) {
+      window.history.back();
+      return;
+    }
+    setCartOpen(false);
   }
 
   async function handleOpenMyOrders() {
     if (!user) return;
     setMyOrdersOpen(true);
+    pushCxHistory({ cxStep: step, myOrdersOpen: true });
     try {
       const res = await fetch("/api/orders?mine=true", { cache: "no-store" });
       const data = await res.json();
@@ -310,30 +605,80 @@ export function CanteenXApp() {
     }
   }
 
+  function handleCloseMyOrders() {
+    if (typeof window !== "undefined" && window.history.state?.myOrdersOpen) {
+      window.history.back();
+      return;
+    }
+    setMyOrdersOpen(false);
+  }
+
+  function handleOpenReviewsModal(target: ReviewsModalTarget) {
+    setReviewsModalTarget(target);
+    pushCxHistory({ cxStep: step, reviewsModal: target });
+  }
+
+  function handleCloseReviewsModal() {
+    if (typeof window !== "undefined" && window.history.state?.reviewsModal) {
+      window.history.back();
+      return;
+    }
+    setReviewsModalTarget(null);
+  }
+
+  function handleCloseReviewOrder() {
+    if (typeof window !== "undefined" && window.history.state?.reviewOrderId) {
+      window.history.back();
+      return;
+    }
+    setReviewOrderTarget(null);
+  }
+
   useEffect(() => {
     if (!myOrdersOpen || !user) return;
     const timer = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
       fetch("/api/orders?mine=true", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d && Array.isArray(d.orders)) setMyOrders(d.orders);
         })
         .catch(() => {});
-    }, 5000);
+    }, 10_000);
     return () => clearInterval(timer);
   }, [myOrdersOpen, user]);
 
   async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setUser(null);
-    setCart([]);
-    setSelectedBranch(null);
-    setBranchMenuItems([]);
-    setConfirmedOrder(null);
-    setStep("branches");
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+      });
+    } catch {
+      // Proceed with local session reset even if network fails
+    } finally {
+      updateCachedAuthSession(null);
+      invalidateClientCache();
+      branchMenuCacheRef.current.clear();
+      setUser(null);
+      setCart([]);
+      setMyOrders([]);
+      setTables([]);
+      setPaymentError(null);
+      setSelectedBranch(null);
+      setBranchMenuItems([]);
+      setConfirmedOrder(null);
+      setCartOpen(false);
+      setMyOrdersOpen(false);
+      setStep("branches");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("canteen-auth-changed"));
+        window.history.replaceState({}, "", "/");
+      }
+    }
   }
 
-  function addToCart(menuItem: MenuItemDTO) {
+  const addToCart = useCallback((menuItem: MenuItemDTO) => {
     setCart((prev) => {
       const existing = prev.find((c) => c.menuItem.id === menuItem.id);
       if (existing) {
@@ -345,17 +690,17 @@ export function CanteenXApp() {
       }
       return [...prev, { menuItem, quantity: 1 }];
     });
-  }
+  }, []);
 
-  function incrementItem(menuItemId: string) {
+  const incrementItem = useCallback((menuItemId: string) => {
     setCart((prev) =>
       prev.map((c) =>
         c.menuItem.id === menuItemId ? { ...c, quantity: c.quantity + 1 } : c
       )
     );
-  }
+  }, []);
 
-  function decrementItem(menuItemId: string) {
+  const decrementItem = useCallback((menuItemId: string) => {
     setCart((prev) =>
       prev
         .map((c) =>
@@ -365,11 +710,11 @@ export function CanteenXApp() {
         )
         .filter((c) => c.quantity > 0)
     );
-  }
+  }, []);
 
-  function removeItem(menuItemId: string) {
+  const removeItem = useCallback((menuItemId: string) => {
     setCart((prev) => prev.filter((c) => c.menuItem.id !== menuItemId));
-  }
+  }, []);
 
   function handleReviewSubmitted(orderId: string, result: ReviewSubmitResponse) {
     setConfirmedOrder((prev) =>
@@ -441,15 +786,28 @@ export function CanteenXApp() {
   }
 
   async function handlePayNow(paymentMethod: PaymentMethod, paymentMeta?: PaymentMeta) {
-    if (cart.length === 0 || !user) return;
+    if (cart.length === 0 || !user || placingOrderLockRef.current) return;
+    placingOrderLockRef.current = true;
+
+    if (!checkoutKeyRef.current) {
+      checkoutKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const idempotencyKey = paymentMeta?.gatewayOrderId || checkoutKeyRef.current;
 
     setPlacingOrder(true);
     setPaymentError(null);
     try {
       const res = await fetch("/api/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-idempotency-key": idempotencyKey,
+        },
         body: JSON.stringify({
+          idempotencyKey,
           branchId: selectedBranch?.id,
           customerId: user.customerId,
           tableId:
@@ -470,15 +828,25 @@ export function CanteenXApp() {
       });
       const data = await res.json();
       if (!res.ok) {
+        checkoutKeyRef.current = "";
         setPaymentError(data.error || "Payment failed. Please try again.");
         return;
       }
 
+      checkoutKeyRef.current = "";
       setConfirmedOrder(data.order);
       setCart([]);
       setSelectedTableId("");
       setOrderNotes("");
       setStep("coupon");
+      replaceCxHistory(
+        {
+          cxStep: "coupon",
+          branchId: selectedBranch?.id ?? null,
+          couponOrderNumber: data.order.orderNumber,
+        },
+        buildStepUrl("coupon", selectedBranch, data.order.orderNumber)
+      );
       window.scrollTo({ top: 0, behavior: "smooth" });
 
       if (selectedBranch?.id) {
@@ -492,8 +860,7 @@ export function CanteenXApp() {
           .catch(() => {});
       }
 
-      const sessionRes = await fetch("/api/auth/login", { cache: "no-store" });
-      const sessionData = await sessionRes.json();
+      const sessionData = await fetchAuthSession(true);
       if (sessionData.authenticated && sessionData.user) {
         const loggedUser: SessionUser = sessionData.user;
         if (!redirectForRole(loggedUser)) {
@@ -501,8 +868,10 @@ export function CanteenXApp() {
         }
       }
     } catch {
+      checkoutKeyRef.current = "";
       setPaymentError("Network error while confirming your order.");
     } finally {
+      placingOrderLockRef.current = false;
       setPlacingOrder(false);
     }
   }
@@ -556,7 +925,7 @@ export function CanteenXApp() {
 
   if (loadingInitial) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8F9FC]">
+      <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FC]">
         <div className="flex flex-col items-center gap-3">
           <div className="h-10 w-10 animate-spin rounded-full border-3 border-[#F96D2F] border-t-transparent" />
           <p className="text-sm font-bold text-[#141728]">
@@ -570,7 +939,7 @@ export function CanteenXApp() {
   // 1. Unauthenticated Landing Page (Login / Sign Up ONLY — no canteens or menus)
   if (!user) {
     return (
-      <div className="min-h-screen bg-[#F8F9FC]">
+      <div className="min-h-dvh bg-[#F8F9FC]">
         <CanteenNavbar
           user={null}
           onLogout={handleLogout}
@@ -582,13 +951,15 @@ export function CanteenXApp() {
         />
         <LandingView
           onLoginSuccess={(loggedInUser) => {
+            updateCachedAuthSession(loggedInUser);
             window.dispatchEvent(new Event("canteen-updated"));
             if (redirectForRole(loggedInUser)) {
               return;
             }
             setUser(loggedInUser);
             setStep("branches");
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            replaceCxHistory({ cxStep: "branches", branchId: null }, "/");
+            window.scrollTo(0, 0);
           }}
         />
       </div>
@@ -601,10 +972,32 @@ export function CanteenXApp() {
       <>
         <CouponView
           order={confirmedOrder}
+          onBack={() => {
+            if (
+              typeof window !== "undefined" &&
+              window.history.state?.cxStep === "coupon" &&
+              window.history.length > 1
+            ) {
+              window.history.back();
+              return;
+            }
+            const nextStep = selectedBranch ? "menu" : "branches";
+            setConfirmedOrder(null);
+            setStep(nextStep);
+            replaceCxHistory(
+              { cxStep: nextStep, branchId: selectedBranch?.id ?? null },
+              buildStepUrl(nextStep, selectedBranch)
+            );
+          }}
           onViewOrders={handleOpenMyOrders}
           onOrderMore={() => {
+            const nextStep = selectedBranch ? "menu" : "branches";
             setConfirmedOrder(null);
-            setStep(selectedBranch ? "menu" : "branches");
+            setStep(nextStep);
+            replaceCxHistory(
+              { cxStep: nextStep, branchId: selectedBranch?.id ?? null },
+              buildStepUrl(nextStep, selectedBranch)
+            );
           }}
           onReviewSubmitted={(res) =>
             handleReviewSubmitted(confirmedOrder.id, res)
@@ -612,21 +1005,34 @@ export function CanteenXApp() {
         />
         <MyOrdersModal
           open={myOrdersOpen}
-          onClose={() => setMyOrdersOpen(false)}
+          onClose={handleCloseMyOrders}
           orders={myOrders}
           onSelectCoupon={(order) => {
             setConfirmedOrder(order);
             setMyOrdersOpen(false);
+            replaceCxHistory(
+              {
+                cxStep: "coupon",
+                branchId: selectedBranch?.id ?? null,
+                couponOrderNumber: order.orderNumber,
+              },
+              buildStepUrl("coupon", selectedBranch, order.orderNumber)
+            );
           }}
           onRateOrder={(order) => {
             setMyOrdersOpen(false);
             setReviewOrderTarget(order);
+            replaceCxHistory({
+              cxStep: "coupon",
+              reviewOrderId: order.id,
+              couponOrderNumber: confirmedOrder.orderNumber,
+            });
           }}
         />
         <OrderReviewModal
           open={Boolean(reviewOrderTarget)}
           order={reviewOrderTarget}
-          onClose={() => setReviewOrderTarget(null)}
+          onClose={handleCloseReviewOrder}
           onSubmitted={(res) => {
             if (reviewOrderTarget) {
               handleReviewSubmitted(reviewOrderTarget.id, res);
@@ -638,7 +1044,7 @@ export function CanteenXApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FC] pb-24 sm:pb-10">
+    <div className="flex min-h-dvh flex-col bg-[#F8F9FC] pb-24 sm:pb-12">
       <CanteenNavbar
         user={user}
         backLabel={
@@ -648,19 +1054,15 @@ export function CanteenXApp() {
             ? "Canteens"
             : undefined
         }
-              onBack={
-                step === "payment"
-                  ? () => setStep("menu")
-                  : step === "menu"
-                  ? () => {
-                      setSearchQuery("");
-                      setStep("branches");
-                      syncLiveStorefront();
-                    }
-                  : undefined
-              }
+        onBack={
+          step === "payment"
+            ? handleBackToMenu
+            : step === "menu"
+            ? handleBackToBranches
+            : undefined
+        }
         cartCount={step === "menu" ? cartCount : 0}
-        onOpenCart={step === "menu" ? () => setCartOpen(true) : undefined}
+        onOpenCart={step === "menu" ? handleOpenCart : undefined}
         onOpenMyOrders={handleOpenMyOrders}
         onLogout={handleLogout}
         searchQuery={step === "menu" ? searchQuery : undefined}
@@ -668,7 +1070,7 @@ export function CanteenXApp() {
       />
 
       {!platformSettings.orderingEnabled && (
-        <div className="mx-auto mt-4 max-w-7xl px-4 sm:px-6">
+        <div className="mx-auto mt-4 max-w-7xl 2xl:max-w-[1440px] px-4 sm:px-6">
           <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 shadow-xs">
             Notice: {platformSettings.maintenanceMessage || "Campus ordering is temporarily paused by administration."}
           </div>
@@ -682,7 +1084,7 @@ export function CanteenXApp() {
           selectedBranchId={selectedBranch?.id}
           onSelectBranch={handleSelectBranch}
           onViewReviews={(branch) =>
-            setReviewsModalTarget({
+            handleOpenReviewsModal({
               type: "BRANCH",
               id: branch.id,
               title: branch.name,
@@ -695,7 +1097,7 @@ export function CanteenXApp() {
 
       {/* 3. After Selecting Canteen -> Show Menu */}
       {step === "menu" && selectedBranch && (
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 pb-20">
+        <main className="mx-auto max-w-7xl 2xl:max-w-[1440px] px-4 py-5 sm:py-6 sm:px-6 pb-24">
           <div className="mb-6 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div className="flex items-start gap-3.5">
@@ -715,7 +1117,7 @@ export function CanteenXApp() {
                     <button
                       type="button"
                       onClick={() =>
-                        setReviewsModalTarget({
+                        handleOpenReviewsModal({
                           type: "BRANCH",
                           id: selectedBranch.id,
                           title: selectedBranch.name,
@@ -809,7 +1211,7 @@ export function CanteenXApp() {
           </div>
 
           {loadingMenu ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {[1, 2, 3, 4, 5, 6].map((n) => (
                 <div
                   key={n}
@@ -826,7 +1228,7 @@ export function CanteenXApp() {
               onIncrement={incrementItem}
               onDecrement={decrementItem}
               onViewReviews={(item) =>
-                setReviewsModalTarget({
+                handleOpenReviewsModal({
                   type: "MENU_ITEM",
                   id: item.id,
                   title: item.name,
@@ -849,8 +1251,14 @@ export function CanteenXApp() {
           tableId={selectedTableId}
           gstPercent={selectedBranch.gstPercent ?? 5}
           packagingCharge={selectedBranch.packagingCharge ?? 0}
-          allowUpiPayment={platformSettings.allowUpiPayment}
-          allowCashPayment={platformSettings.allowCashPayment}
+          allowUpiPayment={
+            platformSettings.allowUpiPayment &&
+            (selectedBranch.allowUpiPayment ?? true)
+          }
+          allowCashPayment={
+            platformSettings.allowCashPayment &&
+            (selectedBranch.allowCashPayment ?? true)
+          }
           loading={placingOrder}
           error={paymentError}
           onPayNow={handlePayNow}
@@ -858,11 +1266,11 @@ export function CanteenXApp() {
       )}
 
       {step === "menu" && cartCount > 0 && !cartOpen && (
-        <div className="fixed bottom-4 right-4 left-4 z-40 mx-auto max-w-xl">
+        <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-3 left-3 sm:right-4 sm:left-4 z-40 mx-auto max-w-xl">
           <button
             type="button"
-            onClick={() => setCartOpen(true)}
-            className="flex w-full items-center justify-between rounded-2xl bg-[#141728] px-5 py-3.5 text-white shadow-2xl ring-1 ring-white/15 transition hover:bg-[#1B1F36] cursor-pointer"
+            onClick={handleOpenCart}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-[#141728] px-4 py-3 sm:px-5 sm:py-3.5 text-white shadow-2xl ring-1 ring-white/15 transition hover:bg-[#1B1F36] cursor-pointer"
           >
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F96D2F] text-white">
@@ -891,7 +1299,7 @@ export function CanteenXApp() {
 
       <CartDrawer
         open={cartOpen}
-        onClose={() => setCartOpen(false)}
+        onClose={handleCloseCart}
         items={cart}
         branchName={selectedBranch?.name || "Canteen"}
         acceptDineIn={selectedBranch?.acceptDineIn ?? true}
@@ -915,29 +1323,60 @@ export function CanteenXApp() {
           setCartOpen(false);
           setPaymentError(null);
           setStep("payment");
-          window.scrollTo({ top: 0, behavior: "smooth" });
+          replaceCxHistory(
+            {
+              cxStep: "menu",
+              branchId: selectedBranch?.id ?? null,
+              cartOpen: false,
+            },
+            buildStepUrl("menu", selectedBranch)
+          );
+          pushCxHistory(
+            { cxStep: "payment", branchId: selectedBranch?.id ?? null },
+            buildStepUrl("payment", selectedBranch)
+          );
+          window.scrollTo(0, 0);
         }}
       />
 
       <MyOrdersModal
         open={myOrdersOpen}
-        onClose={() => setMyOrdersOpen(false)}
+        onClose={handleCloseMyOrders}
         orders={myOrders}
         onSelectCoupon={(order) => {
           setConfirmedOrder(order);
           setMyOrdersOpen(false);
           setStep("coupon");
+          replaceCxHistory({
+            cxStep: step,
+            branchId: selectedBranch?.id ?? null,
+            myOrdersOpen: false,
+          });
+          pushCxHistory(
+            {
+              cxStep: "coupon",
+              branchId: selectedBranch?.id ?? null,
+              couponOrderNumber: order.orderNumber,
+            },
+            buildStepUrl("coupon", selectedBranch, order.orderNumber)
+          );
         }}
         onRateOrder={(order) => {
           setMyOrdersOpen(false);
           setReviewOrderTarget(order);
+          replaceCxHistory({
+            cxStep: step,
+            branchId: selectedBranch?.id ?? null,
+            myOrdersOpen: false,
+            reviewOrderId: order.id,
+          });
         }}
       />
 
       <OrderReviewModal
         open={Boolean(reviewOrderTarget)}
         order={reviewOrderTarget}
-        onClose={() => setReviewOrderTarget(null)}
+        onClose={handleCloseReviewOrder}
         onSubmitted={(res) => {
           if (reviewOrderTarget) {
             handleReviewSubmitted(reviewOrderTarget.id, res);
@@ -947,8 +1386,12 @@ export function CanteenXApp() {
 
       <ReviewsSheetModal
         target={reviewsModalTarget}
-        onClose={() => setReviewsModalTarget(null)}
+        onClose={handleCloseReviewsModal}
       />
+
+      <div className="mt-auto">
+        <AppFooter compact />
+      </div>
     </div>
   );
 }
