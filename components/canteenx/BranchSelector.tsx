@@ -45,33 +45,33 @@ export function BranchSelector({
   };
 
   return (
-    <div className={compactHeader ? "" : "mx-auto max-w-7xl 2xl:max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8"}>
-      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+    <div className={compactHeader ? "w-full" : "mx-auto w-full max-w-7xl 2xl:max-w-[1440px] px-3 py-3 sm:px-5 sm:py-5"}>
+      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h2 className="flex items-center gap-2 text-xl sm:text-2xl font-extrabold tracking-tight text-[#141728]">
+          <h2 className="flex items-center gap-2 text-lg sm:text-xl font-extrabold tracking-tight text-[#141728]">
             <span>Top Campus Canteens</span>
-            <UtensilsCrossed className="h-5 w-5 text-[#F96D2F]" />
+            <UtensilsCrossed className="h-4.5 w-4.5 sm:h-5 sm:w-5 text-[#F96D2F]" />
           </h2>
-          <p className="mt-1 text-xs sm:text-sm text-slate-500">
+          <p className="mt-0.5 text-xs sm:text-sm text-slate-500">
             Pick an outlet to browse live menus and skip the counter queue
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1 sm:w-60">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter canteens..."
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm text-[#141728] placeholder:text-slate-400 outline-none transition focus:border-[#F96D2F] focus:ring-3 focus:ring-[#F96D2F]/15"
+              className="h-9 sm:h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm text-[#141728] placeholder:text-slate-400 outline-none transition focus:border-[#F96D2F] focus:ring-3 focus:ring-[#F96D2F]/15"
             />
           </div>
           <button
             type="button"
             onClick={() => setOpenOnly((v) => !v)}
-            className={`h-10 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`h-9 sm:h-10 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
               openOnly
                 ? "bg-[#F96D2F] text-white shadow-xs"
                 : "border border-slate-200 bg-white text-slate-600 hover:border-[#F96D2F]/40"
@@ -82,7 +82,7 @@ export function BranchSelector({
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+      <div className="mt-4 grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {filtered.map((branch) => {
           const isSelected = selectedBranchId === branch.id;
           const bgClass = branch.isOpen
@@ -117,7 +117,7 @@ export function BranchSelector({
             >
               {/* Swiggy/Zomato Style Restaurant Header Banner */}
               <div
-                className={`relative flex h-40 sm:h-44 w-full items-center justify-center overflow-hidden bg-gradient-to-br ${bgClass}`}
+                className={`relative flex h-32 sm:h-36 lg:h-40 w-full items-center justify-center overflow-hidden bg-gradient-to-br ${bgClass}`}
               >
                 {branch.image ? (
                   <>
@@ -198,15 +198,15 @@ export function BranchSelector({
               </div>
 
               {/* Card Details */}
-              <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
+              <div className="flex flex-1 flex-col justify-between p-3.5 sm:p-4">
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-base sm:text-lg font-extrabold text-[#141728] group-hover:text-[#F96D2F] transition-colors">
+                    <h3 className="text-base font-extrabold text-[#141728] group-hover:text-[#F96D2F] transition-colors">
                       {branch.name}
                     </h3>
                   </div>
                   {branch.description && (
-                    <p className="mt-1 text-xs text-slate-600 line-clamp-1">
+                    <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
                       {branch.description}
                     </p>
                   )}
@@ -214,13 +214,13 @@ export function BranchSelector({
                     <MapPin className="h-3.5 w-3.5 shrink-0 text-[#F96D2F]" />
                     <span>{branch.location}</span>
                   </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
                     <Clock className="h-3 w-3 shrink-0" />
                     <span>{branch.openHours} (IST)</span>
                   </p>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
                   <span
                     className={`inline-flex items-center gap-1.5 text-xs font-bold ${
                       branch.isOpen ? "text-emerald-600" : "text-rose-500"

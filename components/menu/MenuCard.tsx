@@ -32,7 +32,7 @@ export const MenuCard = React.memo(function MenuCard({
   return (
     <div className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg">
       {/* Real Swiggy/Zomato Style Food Image Header with graceful fallback */}
-      <div className="relative flex h-40 sm:h-44 w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#FFF1E8] via-[#FFF6F0] to-[#FFE8DA]">
+      <div className="relative flex h-32 sm:h-36 w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#FFF1E8] via-[#FFF6F0] to-[#FFE8DA]">
         {imageSrc && !imgError ? (
           <img
             src={imageSrc}
@@ -95,17 +95,17 @@ export const MenuCard = React.memo(function MenuCard({
       </div>
 
       {/* Dish Content */}
-      <div className="flex flex-1 flex-col justify-between p-4">
+      <div className="flex flex-1 flex-col justify-between p-3 sm:p-3.5">
         <div>
           <h3 className="text-sm sm:text-base font-extrabold text-[#141728] line-clamp-1">
             {item.name}
           </h3>
-          <p className="mt-1 text-xs text-slate-500 line-clamp-2 min-h-[2rem]">
+          <p className="mt-0.5 text-xs text-slate-500 line-clamp-2 min-h-[2rem]">
             {item.description || "Freshly prepared campus canteen special."}
           </p>
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
           <div>
             <span className="text-base sm:text-lg font-extrabold text-[#141728]">
               ₹{item.price}

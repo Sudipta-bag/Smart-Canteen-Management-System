@@ -535,8 +535,8 @@ export function LoginView({
     <div
       className={`relative z-10 w-full bg-white text-[#141728] ${
         variant === "inline"
-          ? "rounded-2xl sm:rounded-3xl border border-slate-200/90 p-4 sm:p-5 lg:p-6 shadow-xl"
-          : "max-h-[92dvh] max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 shadow-2xl"
+          ? "rounded-2xl sm:rounded-3xl border border-slate-200/90 p-3.5 sm:p-4 lg:p-5 shadow-xl"
+          : "max-h-[92dvh] max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl"
       }`}
     >
       {onClose && (
@@ -552,12 +552,12 @@ export function LoginView({
 
       {!portalSelected ? (
         /* STAGE 1: Official Authorization Domain Selector */
-        <div className="space-y-3.5">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-2.5">
             <img
               src="/images/brand/tnu-logo.png"
               alt="AmbujaNeotia — The Neotia University"
-              className="h-10 sm:h-11 w-auto object-contain"
+              className="h-9 sm:h-10 w-auto object-contain"
             />
             <button
               type="button"
@@ -574,20 +574,20 @@ export function LoginView({
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#FC8019]">
               CanteenX Access Gate
             </p>
-            <h2 className="mt-0.5 text-lg sm:text-xl font-extrabold leading-snug text-[#141728]">
+            <h2 className="mt-0.5 text-base sm:text-lg font-extrabold leading-snug text-[#141728]">
               Select your official authorization domain to continue.
             </h2>
           </div>
 
           {showDomainInfo && (
-            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/70 p-3 text-[11px] text-indigo-950">
+            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs text-indigo-950">
               <strong>Role-Isolated Portals:</strong> Each domain opens a dedicated
               workspace secured with salted passwords and dynamic single-use 6-digit
               OTP verification.
             </div>
           )}
 
-          <div className="space-y-2 pt-0.5 sm:space-y-2.5 sm:pt-1">
+          <div className="space-y-2 pt-0.5">
             {PORTAL_DOMAINS.map((portal) => {
               const Icon = portal.icon;
               return (
@@ -595,17 +595,17 @@ export function LoginView({
                   key={portal.type}
                   type="button"
                   onClick={() => selectPortal(portal)}
-                  className={`group flex w-full items-center justify-between gap-2.5 sm:gap-3 rounded-full bg-gradient-to-r ${portal.gradient} ${portal.glow} px-3 py-2 sm:px-3.5 sm:py-2.5 text-left text-white ring-1 ring-inset ring-white/25 transition-all duration-150 hover:-translate-y-0.5 hover:brightness-105 active:scale-[0.99] cursor-pointer`}
+                  className={`group flex w-full items-center justify-between gap-2.5 rounded-2xl bg-gradient-to-r ${portal.gradient} ${portal.glow} px-3 py-2 sm:px-3.5 sm:py-2.5 text-left text-white ring-1 ring-inset ring-white/25 transition-all duration-150 hover:-translate-y-0.5 hover:brightness-105 active:scale-[0.99] cursor-pointer`}
                 >
-                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                    <span className="flex h-8 w-8 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-full bg-white/20 ring-1 ring-white/25 backdrop-blur-xs shadow-inner">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/20 ring-1 ring-white/25 backdrop-blur-xs shadow-inner">
                       <Icon className="h-4 w-4 text-white" />
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-xs sm:text-sm font-extrabold leading-tight tracking-tight">
                         {portal.label}
                       </p>
-                      <p className="truncate text-[10px] font-medium text-white/90">
+                      <p className="truncate text-[11px] font-medium text-white/90">
                         {portal.subtitle}
                       </p>
                     </div>
@@ -618,7 +618,7 @@ export function LoginView({
             })}
           </div>
 
-          <div className="space-y-1.5 border-t border-slate-100 pt-3 text-center">
+          <div className="space-y-1 border-t border-slate-100 pt-2.5 text-center">
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-500">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
               <span>Official campus dining portal • Safe &amp; encrypted sign-in</span>
@@ -1365,7 +1365,7 @@ export function LoginView({
   }
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip bg-[#131629] px-4 py-8 sm:py-10">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-x-clip bg-[#131629] px-3 py-4 sm:py-6">
       {liveOtpBanner}
       {card}
     </div>

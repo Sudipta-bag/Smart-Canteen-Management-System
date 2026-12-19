@@ -53,10 +53,10 @@ export function MenuGrid({
     });
 
     return (
-      <div className="space-y-8">
+      <div className="space-y-5 sm:space-y-6">
         {dynamicKeys.map((category) => (
           <section key={category}>
-            <div className="mb-3.5 flex items-center justify-between">
+            <div className="mb-2.5 sm:mb-3 flex items-center justify-between">
               <h2 className="text-base sm:text-lg font-extrabold text-[#141728]">
                 {category}
               </h2>
@@ -64,7 +64,7 @@ export function MenuGrid({
                 {grouped[category].length} items
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {grouped[category].map((item) => (
                 <MenuCard
                   key={item.id}
@@ -84,7 +84,7 @@ export function MenuGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
       {items.map((item) => (
         <MenuCard
           key={item.id}

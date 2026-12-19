@@ -95,7 +95,7 @@ export function CartDrawer({
         </div>
 
         {/* Cart Items */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 sm:py-4">
           {items.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center py-12">
               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF1EA] text-[#F96D2F]">

@@ -42,9 +42,9 @@ export function HelpDeskButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="group fixed right-3 bottom-[max(1rem,env(safe-area-inset-bottom))] sm:right-6 sm:bottom-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-[#1F2437] px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs sm:text-sm font-extrabold text-white shadow-2xl ring-1 ring-white/15 transition hover:-translate-y-0.5 hover:bg-[#F96D2F] cursor-pointer"
+        className="group fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:right-5 sm:bottom-3.5 z-40 inline-flex items-center gap-1.5 rounded-xl sm:rounded-2xl bg-[#1F2437] px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs font-extrabold text-white shadow-xl ring-1 ring-white/15 transition hover:-translate-y-0.5 hover:bg-[#F96D2F] cursor-pointer"
       >
-        <Headset className="h-4 w-4 text-[#FC8019] group-hover:text-white" />
+        <Headset className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#FC8019] group-hover:text-white" />
         <span>Help Desk</span>
       </button>
 

@@ -43,7 +43,7 @@ export function CanteenNavbar({
 }: CanteenNavbarProps) {
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white text-[#141728] shadow-xs">
-      <div className="mx-auto flex h-14 sm:h-16 max-w-7xl 2xl:max-w-[1440px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
+      <div className="mx-auto flex h-14 sm:h-15 max-w-7xl 2xl:max-w-[1440px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
         {/* Left: Brand & Campus Location */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {onBack && (

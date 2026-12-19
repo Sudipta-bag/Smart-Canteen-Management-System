@@ -1121,7 +1121,7 @@ export function CanteenXApp() {
   // 1. Unauthenticated Landing Page (Login / Sign Up ONLY — no canteens or menus)
   if (!user) {
     return (
-      <div className="min-h-dvh bg-[#F8F9FC]">
+      <div className="flex min-h-dvh flex-col bg-[#F8F9FC]">
         <CanteenNavbar
           user={null}
           onLogout={handleLogout}
@@ -1233,8 +1233,10 @@ export function CanteenXApp() {
     );
   }
 
+  const showFloatingCartBar = step === "menu" && cartCount > 0 && !cartOpen;
+
   return (
-    <div className="flex min-h-dvh flex-col bg-[#F8F9FC] pb-24 sm:pb-12">
+    <div className="flex min-h-dvh flex-col bg-[#F8F9FC]">
       <CanteenNavbar
         user={user}
         backLabel={
@@ -1260,16 +1262,16 @@ export function CanteenXApp() {
       />
 
       {!platformSettings.orderingEnabled && (
-        <div className="mx-auto mt-4 max-w-7xl 2xl:max-w-[1440px] px-4 sm:px-6">
-          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900 shadow-xs">
+        <div className="mx-auto mt-3 w-full max-w-7xl 2xl:max-w-[1440px] px-3 sm:px-5">
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 shadow-xs">
             Notice: {platformSettings.maintenanceMessage || "Campus ordering is temporarily paused by administration."}
           </div>
         </div>
       )}
 
       {reorderNotice && (
-        <div className="mx-auto mt-4 max-w-7xl 2xl:max-w-[1440px] px-4 sm:px-6">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-bold text-sky-900 shadow-xs">
+        <div className="mx-auto mt-3 w-full max-w-7xl 2xl:max-w-[1440px] px-3 sm:px-5">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-bold text-sky-900 shadow-xs">
             <span>{reorderNotice}</span>
             <button
               type="button"
@@ -1287,38 +1289,44 @@ export function CanteenXApp() {
         (step === "menu" && !selectedBranch) ||
         (step === "payment" && (!selectedBranch || cart.length === 0)) ||
         (step === "coupon" && !confirmedOrder)) && (
-        <BranchSelector
-          branches={branches}
-          selectedBranchId={selectedBranch?.id}
-          onSelectBranch={handleSelectBranch}
-          onViewReviews={(branch) =>
-            handleOpenReviewsModal({
-              type: "BRANCH",
-              id: branch.id,
-              title: branch.name,
-              subtitle: branch.location,
-              currentRating: branch.rating,
-            })
-          }
-        />
+        <div className="w-full flex-1">
+          <BranchSelector
+            branches={branches}
+            selectedBranchId={selectedBranch?.id}
+            onSelectBranch={handleSelectBranch}
+            onViewReviews={(branch) =>
+              handleOpenReviewsModal({
+                type: "BRANCH",
+                id: branch.id,
+                title: branch.name,
+                subtitle: branch.location,
+                currentRating: branch.rating,
+              })
+            }
+          />
+        </div>
       )}
 
       {/* 3. After Selecting Canteen -> Show Menu */}
       {step === "menu" && selectedBranch && (
-        <main className="mx-auto max-w-7xl 2xl:max-w-[1440px] px-4 py-5 sm:py-6 sm:px-6 pb-24">
-          <div className="mb-6 rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs">
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-              <div className="flex items-start gap-3.5">
+        <main
+          className={`mx-auto w-full flex-1 max-w-7xl 2xl:max-w-[1440px] px-3 py-3 sm:px-5 sm:py-4 ${
+            showFloatingCartBar ? "pb-20 sm:pb-20" : "pb-4 sm:pb-5"
+          }`}
+        >
+          <div className="mb-4 rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-4 shadow-xs">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-start gap-3">
                 {selectedBranch.image && (
                   <img
                     src={selectedBranch.image}
                     alt={selectedBranch.name}
-                    className="hidden sm:block h-16 w-20 shrink-0 rounded-xl object-cover border border-slate-200"
+                    className="hidden sm:block h-14 w-18 shrink-0 rounded-xl object-cover border border-slate-200"
                   />
                 )}
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="text-xl sm:text-2xl font-extrabold text-[#141728]">
+                    <h1 className="text-lg sm:text-xl font-extrabold text-[#141728]">
                       {selectedBranch.name}
                     </h1>
                     <Badge variant="success">Open Now</Badge>
@@ -1382,22 +1390,22 @@ export function CanteenXApp() {
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                <div className="relative flex-1 sm:w-64">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1 sm:w-60 md:hidden">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search dosa, biryani, chai..."
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm text-[#141728] placeholder:text-slate-400 outline-none focus:border-[#F96D2F] focus:bg-white"
+                    className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-[#141728] placeholder:text-slate-400 outline-none focus:border-[#F96D2F] focus:bg-white"
                   />
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setVegOnly((v) => !v)}
-                  className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
+                  className={`inline-flex h-9 sm:h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition cursor-pointer ${
                     vegOnly
                       ? "border-emerald-600 bg-emerald-50 text-emerald-700"
                       : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
@@ -1409,7 +1417,7 @@ export function CanteenXApp() {
               </div>
             </div>
 
-            <div className="mt-4 border-t border-slate-100 pt-3">
+            <div className="mt-3 border-t border-slate-100 pt-2.5">
               <CategoryFilter
                 categories={categories}
                 activeCategory={activeCategory}

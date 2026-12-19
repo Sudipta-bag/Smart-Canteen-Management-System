@@ -105,8 +105,8 @@ export function CouponView({
       : "Order Confirmed!";
 
   return (
-    <div className="min-h-dvh bg-[#131629] px-3 sm:px-4 py-6 sm:py-12 pb-[max(2rem,env(safe-area-inset-bottom))]">
-      <div className="mx-auto max-w-md">
+    <div className="min-h-dvh bg-[#131629] px-3 py-3 sm:px-4 sm:py-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="mx-auto w-full max-w-md">
         {onBack && (
           <div className="mb-4 flex items-center justify-between">
             <button

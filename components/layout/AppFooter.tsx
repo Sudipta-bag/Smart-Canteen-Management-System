@@ -86,17 +86,17 @@ export function AppFooter({
       <footer
         className={
           compact
-            ? "mt-8 border-t border-slate-200/80 bg-white/70 print:hidden"
+            ? "border-t border-slate-200/80 bg-white/80 print:hidden"
             : "border-t border-slate-200 bg-white print:hidden"
         }
       >
         <div
-          className={`mx-auto flex max-w-7xl 2xl:max-w-[1440px] flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between text-xs text-slate-500 ${
+          className={`mx-auto flex w-full max-w-7xl 2xl:max-w-[1440px] flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-xs text-slate-500 ${
             compact
-              ? "px-4 py-4 sm:px-6"
+              ? "px-3 py-3 sm:px-5"
               : reserveHelpDeskSpace
-              ? "px-4 pt-4 pb-20 sm:px-6 sm:py-4 sm:pr-40 lg:pr-44"
-              : "px-4 py-4 sm:px-6"
+              ? "px-3 py-3 pr-28 sm:px-5 sm:py-3 sm:pr-40 lg:pr-44"
+              : "px-3 py-3 sm:px-5"
           }`}
         >
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">

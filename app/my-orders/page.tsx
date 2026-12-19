@@ -94,7 +94,7 @@ export default function MyOrdersPage() {
         onLogout={handleLogout}
       />
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6">
+      <main className="mx-auto w-full max-w-4xl flex-1 px-3 py-3 sm:px-5 sm:py-5">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 text-xl sm:text-2xl font-extrabold text-[#141728]">

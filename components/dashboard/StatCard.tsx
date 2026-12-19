@@ -17,13 +17,13 @@ export function StatCard({
   accentBg = "bg-[#FFF1EA] text-[#F96D2F]",
 }: StatCardProps) {
   return (
-    <Card className="p-5 transition hover:shadow-md">
+    <Card className="p-3.5 sm:p-4 transition hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
             {title}
           </p>
-          <p className="mt-2 text-2xl font-extrabold text-[#141728]">{value}</p>
+          <p className="mt-1.5 text-xl sm:text-2xl font-extrabold text-[#141728]">{value}</p>
           {subtitle && (
             <p className="mt-1 text-xs font-medium text-slate-500">
               {subtitle}
