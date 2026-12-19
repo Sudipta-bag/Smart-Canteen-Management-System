@@ -23,6 +23,7 @@ import { Select } from "@/components/ui/Select";
 import { BranchIllustration } from "@/components/menu/FoodArtwork";
 import { computeBranchStatus, getCurrentIstInfo } from "@/lib/istTime";
 import { fetchAuthSession, invalidateClientCache } from "@/lib/clientCache";
+import { prepareUploadImage } from "@/lib/clientImage";
 import { BranchDTO } from "@/types/menu";
 import { SessionUser } from "@/types/user";
 
@@ -136,8 +137,9 @@ export default function SettingsPage() {
     setMessage(null);
     setUploadingPhoto(true);
     try {
+      const optimized = await prepareUploadImage(file);
       const formData = new FormData();
-      formData.append("file", file);
+      formData.append("file", optimized);
       const uploadRes = await fetch("/api/branches/upload", {
         method: "POST",
         body: formData,

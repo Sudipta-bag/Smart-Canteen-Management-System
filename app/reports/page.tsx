@@ -279,9 +279,9 @@ export default function ReportsPage() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
               {isAdmin && (report?.branches?.length ?? 0) > 0 && (
-                <div className="w-52">
+                <div className="w-full sm:w-52">
                   <Select
                     value={branchFilter}
                     onChange={(e) => setBranchFilter(e.target.value)}

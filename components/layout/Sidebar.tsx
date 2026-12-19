@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -21,7 +21,6 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useHistoryOverlay } from "@/lib/useHistoryOverlay";
 import {
   AuthSessionResponse,
   fetchAuthSession,
@@ -83,7 +82,21 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const [authLoaded, setAuthLoaded] = useState<boolean>(() => {
     return getCachedValue<AuthSessionResponse>("/api/auth/login") !== null;
   });
-  useHistoryOverlay(mobileOpen, onCloseMobile, "mobile-sidebar");
+  const onCloseMobileRef = useRef(onCloseMobile);
+  onCloseMobileRef.current = onCloseMobile;
+
+  useEffect(() => {
+    onCloseMobileRef.current();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseMobileRef.current();
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [mobileOpen]);
 
   useEffect(() => {
     const loadAuth = (forceFresh = false) => {
@@ -160,8 +173,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   }
 
   const content = (
-    <div className="flex h-full flex-col bg-[#141728] text-white">
-      <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
+    <div className="flex h-full min-h-0 flex-col bg-[#141728] text-white">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-4">
         <Link href={homeHref} className="flex items-center gap-2 text-lg font-extrabold tracking-tight min-w-0">
           <CanteenXLogo variant="full" surface="dark" size="md" />
           {authLoaded && (
@@ -181,7 +194,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       </div>
 
       {user && (
-        <div className="mx-3 mt-3 rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-3 text-xs">
+        <div className="mx-3 mt-3 shrink-0 rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-3 text-xs">
           <p className="font-extrabold text-white truncate">{user.name}</p>
           <p className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-300 truncate">
             <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-xs shadow-emerald-400/60" />
@@ -196,7 +209,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
         </div>
       )}
 
-      <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-4">
+      <nav className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-3 py-4">
         {!authLoaded ? (
           <div className="space-y-2 px-1">
             {[1, 2, 3, 4, 5].map((n) => (
@@ -238,7 +251,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
         )}
       </nav>
 
-      <div className="space-y-2 border-t border-white/10 p-4">
+      <div className="shrink-0 space-y-2 border-t border-white/10 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {user ? (
           <button
             type="button"
@@ -269,10 +282,12 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64 shadow-2xl">{content}</div>
+        <div className="fixed inset-0 z-50 flex h-dvh w-screen overflow-hidden lg:hidden">
+          <div className="h-full max-h-dvh w-64 shrink-0 overflow-hidden shadow-2xl">
+            {content}
+          </div>
           <div
-            className="flex-1 bg-slate-950/60 backdrop-blur-xs"
+            className="flex-1 bg-slate-950/60"
             onClick={onCloseMobile}
           />
         </div>

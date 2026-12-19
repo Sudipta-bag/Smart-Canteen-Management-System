@@ -5,6 +5,7 @@ import {
   readApiError,
   reportActionError,
 } from "@/lib/actionFeedback";
+import { prepareUploadImage } from "@/lib/clientImage";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
@@ -155,8 +156,9 @@ export default function MenuManagementPage() {
   }
 
   async function uploadPhotoFile(file: File): Promise<string | null> {
+    const optimized = await prepareUploadImage(file);
     const formData = new FormData();
-    formData.append("file", file);
+    formData.append("file", optimized);
     const res = await fetch("/api/menu/upload", {
       method: "POST",
       body: formData,
@@ -389,18 +391,21 @@ export default function MenuManagementPage() {
                       onChange={(e) => handleQuickPhotoChange(item, e)}
                     />
                     <div
-                      className={`absolute inset-0 z-20 flex items-center justify-center bg-[#141728]/55 backdrop-blur-[2px] transition-opacity duration-200 ${
+                      className={`absolute inset-0 z-20 flex p-2.5 lg:items-center lg:justify-center lg:p-0 transition-opacity duration-200 pointer-events-none lg:pointer-events-auto ${
                         isUploadingThis
-                          ? "opacity-100"
-                          : "opacity-0 group-hover/img:opacity-100 focus-within:opacity-100"
+                          ? "opacity-100 items-center justify-center bg-[#141728]/55 backdrop-blur-[2px] pointer-events-auto"
+                          : "items-end justify-start opacity-100 lg:bg-[#141728]/55 lg:backdrop-blur-[2px] lg:opacity-0 lg:group-hover/img:opacity-100 lg:focus-within:opacity-100"
                       }`}
                     >
                       <label
                         htmlFor={quickInputId}
-                        className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-extrabold text-[#141728] shadow-lg transition hover:bg-[#F96D2F] hover:text-white cursor-pointer"
+                        className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg lg:rounded-xl bg-white/95 backdrop-blur-sm px-2.5 py-1.5 lg:px-4 lg:py-2 text-[11px] lg:text-xs font-extrabold text-[#141728] shadow-lg ring-1 ring-black/5 transition hover:bg-[#F96D2F] hover:text-white cursor-pointer"
                       >
-                        <Camera className="h-4 w-4" />
-                        <span>
+                        <Camera className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
+                        <span className="lg:hidden">
+                          {isUploadingThis ? "Uploading..." : "Photo"}
+                        </span>
+                        <span className="hidden lg:inline">
                           {isUploadingThis ? "Uploading Photo..." : "Change Photo"}
                         </span>
                       </label>

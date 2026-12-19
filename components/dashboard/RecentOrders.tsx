@@ -31,7 +31,7 @@ export function RecentOrders({
           orders.map((order) => (
             <div
               key={order.id}
-              className="flex items-center justify-between gap-3 px-5 py-3.5"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 px-4 sm:px-5 py-3.5"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -50,7 +50,7 @@ export function RecentOrders({
                     .join(", ")}
                 </p>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
                 <OrderStatus status={order.status} />
                 <span className="text-sm font-extrabold text-[#F96D2F]">
                   ₹{order.totalAmount}

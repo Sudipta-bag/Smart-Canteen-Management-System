@@ -1,19 +1,6 @@
-import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth";
-
-const UPLOAD_DIR = path.join(process.cwd(), "uploads", "branches");
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
-
-const MIME_TO_EXT: Record<string, string> = {
-  "image/jpeg": ".jpg",
-  "image/jpg": ".jpg",
-  "image/png": ".png",
-  "image/webp": ".webp",
-  "image/gif": ".gif",
-};
+import { ImageUploadError, saveUploadedImage } from "@/lib/imageUpload";
 
 export async function POST(req: NextRequest) {
   try {
@@ -35,34 +22,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ext = MIME_TO_EXT[file.type.toLowerCase()];
-    if (!ext) {
-      return NextResponse.json(
-        { error: "Unsupported image format. Please choose JPG, PNG, WebP, or GIF." },
-        { status: 400 }
-      );
-    }
+    const result = await saveUploadedImage({
+      folder: "branches",
+      branchId: session.branchId,
+      file,
+    });
 
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      return NextResponse.json(
-        { error: "Image is too large. Maximum allowed size is 5 MB." },
-        { status: 400 }
-      );
-    }
-
-    await fs.mkdir(UPLOAD_DIR, { recursive: true });
-    const safeBranch = session.branchId.replace(/[^a-zA-Z0-9_-]/g, "");
-    const filename = `${safeBranch}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}${ext}`;
-    const destPath = path.join(UPLOAD_DIR, filename);
-
-    const bytes = await file.arrayBuffer();
-    await fs.writeFile(destPath, Buffer.from(bytes));
-
-    return NextResponse.json(
-      { url: `/api/branches/photo/${filename}` },
-      { status: 201 }
-    );
+    return NextResponse.json(result, { status: 201 });
   } catch (error) {
+    if (error instanceof ImageUploadError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("POST /api/branches/upload error:", error);
     return NextResponse.json(
       { error: "Failed to upload canteen photo." },
