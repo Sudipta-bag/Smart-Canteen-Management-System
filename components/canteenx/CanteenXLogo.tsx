@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { fetchJsonCached } from "@/lib/clientCache";
 
 interface CanteenXLogoProps {
@@ -15,10 +15,10 @@ const SIZE_CLASSES: Record<
   NonNullable<CanteenXLogoProps["size"]>,
   { box: string; text: string }
 > = {
-  xs: { box: "h-5 w-5", text: "text-xs" },
-  sm: { box: "h-7 w-7", text: "text-sm" },
-  md: { box: "h-9 w-9", text: "text-lg" },
-  lg: { box: "h-10 w-10", text: "text-xl" },
+  xs: { box: "h-5 w-5 rounded-md", text: "text-xs" },
+  sm: { box: "h-7 w-7 rounded-lg", text: "text-sm" },
+  md: { box: "h-9 w-9 rounded-xl", text: "text-lg" },
+  lg: { box: "h-10 w-10 rounded-xl", text: "text-xl" },
 };
 
 export function CanteenXLogo({
@@ -30,6 +30,7 @@ export function CanteenXLogo({
 }: CanteenXLogoProps) {
   const [platformName, setPlatformName] = useState("CanteenX");
   const shouldShowWordmark = showWordmark ?? variant === "full";
+  const gradId = useId();
 
   useEffect(() => {
     if (!shouldShowWordmark) return;
@@ -60,22 +61,22 @@ export function CanteenXLogo({
 
   const emblem = (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-xl shadow-md ${
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden bg-gradient-to-br from-[#FF512F] via-[#F96D2F] to-[#FF914D] shadow-md ${
         surface === "dark"
           ? "shadow-[#F96D2F]/25 ring-1 ring-white/15"
-          : "shadow-[#F96D2F]/20 ring-1 ring-[#F96D2F]/20"
+          : "shadow-[#F96D2F]/20 ring-1 ring-[#F96D2F]/25"
       } ${dims.box}`}
     >
       <svg
         viewBox="0 0 40 40"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="h-full w-full rounded-xl"
+        className="h-full w-full"
         aria-hidden="true"
       >
         <defs>
           <linearGradient
-            id="cx-brand-grad"
+            id={gradId}
             x1="4"
             y1="2"
             x2="36"
@@ -87,7 +88,7 @@ export function CanteenXLogo({
             <stop offset="100%" stopColor="#FF914D" />
           </linearGradient>
         </defs>
-        <rect x="0" y="0" width="40" height="40" rx="11" fill="url(#cx-brand-grad)" />
+        <rect x="0" y="0" width="40" height="40" rx="11" fill={`url(#${gradId})`} />
         <path
           d="M16.5 10.5c0-1.3 1-1.8 1-3"
           stroke="#FFFFFF"
@@ -120,7 +121,11 @@ export function CanteenXLogo({
   );
 
   if (!shouldShowWordmark) {
-    return <span className={`inline-flex shrink-0 items-center ${className}`}>{emblem}</span>;
+    return (
+      <span className={`inline-flex shrink-0 items-center ${className}`}>
+        {emblem}
+      </span>
+    );
   }
 
   return (
