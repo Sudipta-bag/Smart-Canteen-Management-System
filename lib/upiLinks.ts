@@ -7,6 +7,10 @@ export function detectDevicePlatform(): DevicePlatform {
   const ua = navigator.userAgent || "";
   if (/android/i.test(ua)) return "android";
   if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+  // Detect mobile browsers when "Desktop site" mode is enabled
+  const maxTouch = typeof navigator.maxTouchPoints === "number" ? navigator.maxTouchPoints : 0;
+  if (maxTouch > 0 && /linux|x11/i.test(ua)) return "android";
+  if (maxTouch > 1 && /macintosh/i.test(ua)) return "ios";
   return "desktop";
 }
 

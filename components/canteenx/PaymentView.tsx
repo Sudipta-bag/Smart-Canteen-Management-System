@@ -1219,6 +1219,14 @@ export function PaymentView({
                     </p>
                   </div>
 
+                  {gatewaySession.isConfiguredMerchant === false && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-900">
+                      Merchant UPI ID is still set to the default placeholder (
+                      <span className="font-mono">{gatewaySession.merchantVpa}</span>
+                      ). Ask Admin to set a real Merchant UPI ID in System Settings or Canteen Settings to accept live payments.
+                    </div>
+                  )}
+
                   {/* Live Gateway Status + Countdown Pill */}
                   <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/60 px-3.5 py-2 text-xs font-bold text-indigo-950">
                     <span className="inline-flex items-center gap-1.5">
