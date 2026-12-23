@@ -55,7 +55,6 @@ export async function GET() {
         semester: true,
         branchId: true,
         branch: { select: { id: true, name: true } },
-        walletBalance: true,
         loyaltyPoints: true,
       },
     });
@@ -98,7 +97,6 @@ export async function GET() {
           role: mapAccountTypeToSessionRole(accountType),
           branchId: resolvedBranchId,
           branchName: resolvedBranchName,
-          walletBalance: customer.walletBalance,
           loyaltyPoints: customer.loyaltyPoints,
           studentOrStaffId: customer.studentOrStaffId,
           rollNumber: customer.rollNumber,
@@ -217,7 +215,6 @@ export async function POST(req: NextRequest) {
           role: mapAccountTypeToSessionRole(result.customer.accountType),
           branchId: result.customer.branchId ?? null,
           branchName: result.customer.branchName ?? null,
-          walletBalance: result.customer.walletBalance,
           loyaltyPoints: result.customer.loyaltyPoints,
           studentOrStaffId: result.customer.studentOrStaffId,
           rollNumber: result.customer.rollNumber,

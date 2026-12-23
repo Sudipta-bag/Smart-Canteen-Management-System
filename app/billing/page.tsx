@@ -30,6 +30,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { Input } from "@/components/ui/Input";
 import { fetchAuthSession } from "@/lib/clientCache";
+import { formatUpiMethodLabel } from "@/lib/upiLinks";
 import { BranchDTO, MenuItemDTO } from "@/types/menu";
 import { OrderDTO, OrderType, PaymentMethod } from "@/types/order";
 import { TableDTO } from "@/types/table";
@@ -665,8 +666,12 @@ export default function BillingPage() {
                         <td className="px-4 py-3 align-top text-xs font-semibold">
                           <div>
                             <span className="text-[#141728]">
-                              {order.paymentTransaction?.upiApp
-                                ? `${order.paymentTransaction.upiApp} UPI`
+                              {order.paymentMethod === "UPI" ||
+                              order.paymentTransaction?.upiApp
+                                ? formatUpiMethodLabel(
+                                    order.paymentTransaction?.upiApp,
+                                    order.paymentMethod
+                                  )
                                 : order.paymentMethod || "UPI"}
                             </span>
                             {order.paymentTransaction?.transactionRef && (
@@ -1065,8 +1070,12 @@ export default function BillingPage() {
                 <span className="text-slate-600">
                   Method:{" "}
                   <strong>
-                    {receiptOrder.paymentTransaction?.upiApp
-                      ? `${receiptOrder.paymentTransaction.upiApp} UPI`
+                    {receiptOrder.paymentMethod === "UPI" ||
+                    receiptOrder.paymentTransaction?.upiApp
+                      ? formatUpiMethodLabel(
+                          receiptOrder.paymentTransaction?.upiApp,
+                          receiptOrder.paymentMethod
+                        )
                       : receiptOrder.paymentMethod || "UPI"}
                   </strong>
                 </span>

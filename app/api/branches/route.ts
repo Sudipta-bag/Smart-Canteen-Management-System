@@ -257,7 +257,6 @@ export async function POST(req: NextRequest) {
           studentOrStaffId: managerCode,
           department: createdBranch.name,
           branchId: createdBranch.id,
-          walletBalance: 0,
           loyaltyPoints: 0,
         },
       });
@@ -642,7 +641,6 @@ export async function PATCH(req: NextRequest) {
                 studentOrStaffId: `CAF-${crypto.randomInt(100000, 999999)}`,
                 department: updatedBranch.name,
                 branchId: updatedBranch.id,
-                walletBalance: 0,
                 loyaltyPoints: 0,
               },
             });
@@ -798,7 +796,6 @@ export async function PATCH(req: NextRequest) {
             studentOrStaffId: `MGR-${crypto.randomInt(100000, 999999)}`,
             department: updatedBranch.name,
             branchId: updatedBranch.id,
-            walletBalance: 0,
             loyaltyPoints: 0,
           },
         });

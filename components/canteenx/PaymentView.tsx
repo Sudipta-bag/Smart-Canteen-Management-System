@@ -5,7 +5,6 @@ import {
   Banknote,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   Clock,
   Copy,
@@ -15,8 +14,6 @@ import {
   QrCode,
   ShieldCheck,
   Smartphone,
-  Sparkles,
-  ThumbsUp,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
@@ -27,16 +24,8 @@ import {
   detectDevicePlatform,
   DevicePlatform,
 } from "@/lib/upiLinks";
-import type {
-  RankedUpiApp,
-  UpiRecommendationResult,
-} from "@/services/upiRecommendationService";
 import { QrMatrix } from "./QrMatrix";
-import {
-  UPI_APPS_CATALOG,
-  UpiAppId,
-  UpiBrandLogo,
-} from "./UpiBrandLogos";
+import { UpiBrandLogo } from "./UpiBrandLogos";
 
 declare global {
   interface Window {
@@ -57,7 +46,6 @@ interface PaymentViewProps {
   branchId?: string;
   branchName: string;
   items: CartItem[];
-  walletBalance?: number;
   orderType?: "TAKEAWAY" | "DINE_IN";
   tableId?: string;
   gstPercent?: number;
@@ -128,9 +116,7 @@ export function PaymentView({
   const [section, setSection] = useState<"UPI" | "CASH">(
     allowUpiPayment ? "UPI" : "CASH"
   );
-  const [selectedApp, setSelectedApp] = useState<UpiAppId>("Navi");
-  const [upiId, setUpiId] = useState("");
-  const [allAppsOpen, setAllAppsOpen] = useState(false);
+  const [upiMode, setUpiMode] = useState<"INTENT" | "COLLECT">("INTENT");
 
   useEffect(() => {
     if (!allowUpiPayment && allowCashPayment) {
@@ -145,10 +131,9 @@ export function PaymentView({
   const [gatewaySession, setGatewaySession] = useState<GatewaySession | null>(
     null
   );
-  const [redirectingApp, setRedirectingApp] = useState<UpiAppId | null>(null);
+  const [redirectingToDevice, setRedirectingToDevice] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
   const [platform, setPlatform] = useState<DevicePlatform>("desktop");
-  const [collectInputOpen, setCollectInputOpen] = useState(false);
   const [inlineUpiId, setInlineUpiId] = useState("");
   const [secondsRemaining, setSecondsRemaining] = useState(300);
   const [liveStatus, setLiveStatus] = useState<string>("INITIATED");
@@ -156,11 +141,6 @@ export function PaymentView({
   const [showQrOnMobile, setShowQrOnMobile] = useState(false);
   const [utrInput, setUtrInput] = useState("");
   const [submittingUtr, setSubmittingUtr] = useState(false);
-
-  const [recommendation, setRecommendation] =
-    useState<UpiRecommendationResult | null>(null);
-  const [loadingRecommendation, setLoadingRecommendation] = useState(false);
-  const userPickedAppRef = useRef(false);
 
   const autoCompletedRef = useRef<string | null>(null);
   const initiatingLockRef = useRef(false);
@@ -171,7 +151,7 @@ export function PaymentView({
 
   const cancelGatewayRecord = useCallback((session: GatewaySession | null) => {
     setGatewaySession(null);
-    setRedirectingApp(null);
+    setRedirectingToDevice(false);
     setIntentLaunched(false);
     setShowQrOnMobile(false);
     setUtrInput("");
@@ -191,13 +171,10 @@ export function PaymentView({
     setPlatform(detectDevicePlatform());
   }, []);
 
-  // Support Mobile Back / Browser Back closing Payment sub-modals cleanly
+  // Support Mobile Back / Browser Back closing Payment modal cleanly
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
       const overlay = event.state?.cxPayOverlay as string | undefined;
-      if (overlay !== "all-apps") {
-        setAllAppsOpen(false);
-      }
       if (overlay !== "gateway" && gatewaySessionRef.current) {
         cancelGatewayRecord(gatewaySessionRef.current);
       }
@@ -211,7 +188,7 @@ export function PaymentView({
     autoCompletedRef.current = session.gatewayOrderId;
     onPayNowRef.current("UPI", {
       gatewayOrderId: session.gatewayOrderId,
-      upiApp: session.upiApp,
+      upiApp: session.upiApp || "UPI",
       upiId: session.upiId || undefined,
     });
   }, []);
@@ -227,33 +204,18 @@ export function PaymentView({
       anchor.click();
       anchor.remove();
     } catch {
-      // Fallback: user can still tap the direct deep-link button
+      // Fallback: user can still tap the direct deep-link button in the sheet
     }
   }, []);
 
-  // Launch mobile UPI App directly without unloading/blanking the active web tab
+  // Briefly display redirecting screen while handing off to mobile OS UPI chooser
   useEffect(() => {
-    if (!redirectingApp || !gatewaySession) return;
-    const currentApp = redirectingApp;
-    const currentSession = gatewaySession;
+    if (!redirectingToDevice) return;
     const timer = setTimeout(() => {
-      setRedirectingApp(null);
-      if (
-        platform !== "desktop" &&
-        currentSession.mode !== "COLLECT" &&
-        !currentSession.razorpay
-      ) {
-        const deepLink = buildUpiAppDeepLink(
-          currentSession.upiUri,
-          currentApp,
-          platform
-        );
-        setIntentLaunched(true);
-        launchExternalDeepLink(deepLink);
-      }
-    }, 300);
+      setRedirectingToDevice(false);
+    }, 650);
     return () => clearTimeout(timer);
-  }, [redirectingApp, gatewaySession, platform, launchExternalDeepLink]);
+  }, [redirectingToDevice]);
 
   // Real-time 2s polling + focus/visibility re-check for Webhook / Razorpay authorization
   useEffect(() => {
@@ -321,95 +283,6 @@ export function PaymentView({
     orderType === "TAKEAWAY" ? Math.round(Math.max(0, packagingCharge)) : 0;
   const total = subtotal + gst + packaging;
 
-  // Fetch dynamic UPI app recommendations
-  useEffect(() => {
-    if (!allowUpiPayment) return;
-    let cancelled = false;
-    const controller = new AbortController();
-
-    async function fetchRecommendations() {
-      setLoadingRecommendation(true);
-      try {
-        let installedApps: string[] = [];
-        try {
-          const raw = window.localStorage.getItem("cx_upi_device_apps");
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) installedApps = parsed;
-          }
-        } catch {
-          // Ignore storage read issues
-        }
-
-        const params = new URLSearchParams({
-          amount: String(total),
-          platform,
-        });
-        if (branchId) params.set("branchId", branchId);
-        if (installedApps.length > 0) {
-          params.set("installedApps", installedApps.join(","));
-        }
-
-        const res = await fetch(`/api/payments/recommend?${params.toString()}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as UpiRecommendationResult;
-        if (!cancelled && data?.recommendedApp) {
-          setRecommendation(data);
-          if (!userPickedAppRef.current) {
-            setSelectedApp(data.recommendedApp.id);
-          }
-        }
-      } catch {
-        // Fallback to catalog ordering silently on abort/offline
-      } finally {
-        if (!cancelled) setLoadingRecommendation(false);
-      }
-    }
-
-    fetchRecommendations();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [allowUpiPayment, total, branchId, platform]);
-
-  const fallbackApps: RankedUpiApp[] = UPI_APPS_CATALOG.map((app, index) => ({
-    id: app.id,
-    name: app.name,
-    tagline: app.tagline,
-    rank: index + 1,
-    score: 90 - index * 2,
-    reasonTag: index === 0 ? "Fast 1-tap UPI" : "Instant Success",
-    badgeText: null,
-    cashbackAmount: 0,
-    minOrderAmount: 0,
-    offerUnlocked: false,
-    amountToUnlock: 0,
-    campaignTitle: null,
-    campaignSubtitle: null,
-    campaignSource: "NONE",
-    successRatePercent: Math.round(app.defaultReliability * 100),
-    healthStatus: "OPTIMAL",
-    userSuccessCount: 0,
-    lastUsedAt: null,
-    isLastUsed: false,
-    installedOnDevice: false,
-    breakdown: {
-      userAffinityScore: 0,
-      successRateScore: Math.round(app.defaultReliability * 25 * 10) / 10,
-      offerScore: 0,
-      deviceScore: 5,
-      experimentDelta: 0,
-    },
-  }));
-
-  const recommendedApp = recommendation?.recommendedApp ?? fallbackApps[0];
-  const topPicks = recommendation?.topPicks ?? fallbackApps.slice(0, 5);
-  const rankedAllApps = recommendation?.allApps ?? fallbackApps;
-
   async function openRazorpayModal(session: GatewaySession) {
     if (!session.razorpay) return;
     const loaded = await loadRazorpayCheckoutScript();
@@ -464,13 +337,16 @@ export function PaymentView({
     rzp.open();
   }
 
-  async function startUpiGateway(app: UpiAppId, customUpi?: string) {
+  async function startUpiGateway(mode: "INTENT" | "COLLECT", customUpi?: string) {
     if (initiatingLockRef.current || items.length === 0) return;
     setLocalError(null);
+
     const trimmedUpi = (customUpi ?? "").trim();
-    if (trimmedUpi && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(trimmedUpi)) {
-      setLocalError("Please enter a valid UPI ID (e.g. yourname@okaxis).");
-      return;
+    if (mode === "COLLECT") {
+      if (!trimmedUpi || !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(trimmedUpi)) {
+        setLocalError("Please enter a valid UPI ID (e.g. yourname@okaxis).");
+        return;
+      }
     }
 
     initiatingLockRef.current = true;
@@ -482,17 +358,6 @@ export function PaymentView({
     autoCompletedRef.current = null;
 
     try {
-      try {
-        const raw = window.localStorage.getItem("cx_upi_device_apps");
-        const prev = raw ? (JSON.parse(raw) as string[]) : [];
-        const next = Array.from(
-          new Set([app, ...(Array.isArray(prev) ? prev : [])])
-        ).slice(0, 7);
-        window.localStorage.setItem("cx_upi_device_apps", JSON.stringify(next));
-      } catch {
-        // Ignore storage write errors
-      }
-
       const res = await fetch("/api/payments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -501,8 +366,8 @@ export function PaymentView({
           branchId,
           tableId: orderType === "DINE_IN" && tableId ? tableId : undefined,
           orderType,
-          upiApp: app,
-          upiId: trimmedUpi || undefined,
+          upiApp: "UPI",
+          upiId: mode === "COLLECT" ? trimmedUpi : undefined,
           items: items.map((c) => ({
             menuItemId: c.menuItem.id,
             quantity: c.quantity,
@@ -516,33 +381,30 @@ export function PaymentView({
       }
 
       const nextSession: GatewaySession = data.payment;
-      setAllAppsOpen(false);
-      setSelectedApp(app);
       setGatewaySession(nextSession);
 
       if (typeof window !== "undefined") {
         const currentState = window.history.state || {};
-        if (currentState.cxPayOverlay === "all-apps") {
-          window.history.replaceState(
-            { ...currentState, cxPayOverlay: "gateway" },
-            "",
-            window.location.href
-          );
-        } else {
-          window.history.pushState(
-            { ...currentState, cxPayOverlay: "gateway" },
-            "",
-            window.location.href
-          );
-        }
+        window.history.pushState(
+          { ...currentState, cxPayOverlay: "gateway" },
+          "",
+          window.location.href
+        );
       }
 
       if (nextSession.razorpay) {
         await openRazorpayModal(nextSession);
       } else if (platform !== "desktop" && nextSession.mode !== "COLLECT") {
-        setRedirectingApp(app);
+        const deepLink = buildUpiAppDeepLink(
+          nextSession.upiUri,
+          "UPI",
+          platform
+        );
+        setRedirectingToDevice(true);
+        setIntentLaunched(true);
+        launchExternalDeepLink(deepLink);
       } else {
-        setRedirectingApp(null);
+        setRedirectingToDevice(false);
       }
     } catch {
       setLocalError("Network error while connecting to UPI gateway.");
@@ -550,32 +412,6 @@ export function PaymentView({
       initiatingLockRef.current = false;
       setInitiating(false);
     }
-  }
-
-  function openAllAppsModal() {
-    setLocalError(null);
-    setAllAppsOpen(true);
-    if (
-      typeof window !== "undefined" &&
-      window.history.state?.cxPayOverlay !== "all-apps"
-    ) {
-      window.history.pushState(
-        { ...(window.history.state || {}), cxPayOverlay: "all-apps" },
-        "",
-        window.location.href
-      );
-    }
-  }
-
-  function closeAllAppsModal() {
-    if (
-      typeof window !== "undefined" &&
-      window.history.state?.cxPayOverlay === "all-apps"
-    ) {
-      window.history.back();
-      return;
-    }
-    setAllAppsOpen(false);
   }
 
   async function cancelGateway() {
@@ -633,11 +469,7 @@ export function PaymentView({
 
   const displayError = localError || error;
   const activeDeepLink = gatewaySession
-    ? buildUpiAppDeepLink(
-        gatewaySession.upiUri,
-        gatewaySession.upiApp,
-        platform
-      )
+    ? buildUpiAppDeepLink(gatewaySession.upiUri, "UPI", platform)
     : "";
 
   return (
@@ -670,297 +502,197 @@ export function PaymentView({
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:gap-6 lg:grid-cols-12">
-        {/* Left: Recommended + UPI Accordion + Cash */}
+        {/* Left: Flipkart / Amazon style UPI + Cash */}
         <div className="space-y-4 lg:col-span-7">
           {allowUpiPayment && (
-            <>
-              {/* Dynamic Recommended for You */}
-              <div className="overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-slate-50 to-white p-3.5 sm:p-4 shadow-xs">
-                <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
-                  <ThumbsUp className="h-3.5 w-3.5 text-[#F96D2F]" />
-                  <span>Recommended for You</span>
-                  {loadingRecommendation && (
-                    <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
-                  )}
-                </div>
-
-                <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-xs">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <UpiBrandLogo app={recommendedApp.id} size="md" />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-sm sm:text-base font-extrabold text-[#141728]">
-                            {recommendedApp.name}
-                          </p>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-200/80">
-                            <Sparkles className="h-2.5 w-2.5 text-[#F96D2F]" />
-                            {recommendedApp.reasonTag}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {recommendedApp.offerUnlocked &&
-                          recommendedApp.campaignSubtitle
-                            ? recommendedApp.campaignSubtitle
-                            : recommendedApp.tagline}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                        recommendedApp.healthStatus === "OPTIMAL"
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-amber-50 text-amber-700"
-                      }`}
-                    >
-                      {recommendedApp.healthStatus === "OPTIMAL"
-                        ? "Instant"
-                        : "Slower right now"}
-                    </span>
-                  </div>
-
-                  {!recommendedApp.offerUnlocked &&
-                    recommendedApp.amountToUnlock > 0 &&
-                    recommendedApp.badgeText && (
-                      <div className="mt-2.5 rounded-xl bg-amber-50/70 px-3 py-1.5 text-xs font-semibold text-amber-900">
-                        Add ₹{Math.ceil(recommendedApp.amountToUnlock)} more to
-                        unlock <strong>{recommendedApp.badgeText}</strong> on{" "}
-                        {recommendedApp.name}
-                      </div>
-                    )}
-
-                  <button
-                    type="button"
-                    disabled={initiating || loading || items.length === 0}
-                    onClick={() => startUpiGateway(recommendedApp.id)}
-                    className="mt-3.5 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC200] text-sm sm:text-base font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                  >
-                    {initiating && selectedApp === recommendedApp.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Lock className="h-4 w-4" />
-                    )}
-                    <span>
-                      Pay ₹{total} with {recommendedApp.name}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* UPI Accordion Card */}
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setSection("UPI")}
-                  className="flex min-h-[56px] w-full items-center justify-between px-4 py-3.5 text-left transition hover:bg-slate-50/70 cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                      <Smartphone className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0">
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setSection("UPI");
+                  setLocalError(null);
+                }}
+                className="flex min-h-[56px] w-full items-center justify-between px-4 py-3.5 text-left transition hover:bg-slate-50/70 cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                    <Smartphone className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm sm:text-base font-extrabold text-[#141728]">
                         UPI
                       </p>
-                      <p className="truncate text-xs text-slate-500">
-                        {platform !== "desktop"
-                          ? "Direct app redirect • "
-                          : "Scan QR or UPI ID • "}
-                        {topPicks.map((a) => a.id).join(", ")}
-                      </p>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                        {platform !== "desktop" ? "Installed Apps" : "Instant QR"}
+                      </span>
                     </div>
+                    <p className="truncate text-xs text-slate-500">
+                      {platform !== "desktop"
+                        ? "Pay directly with any UPI app installed on your phone"
+                        : "Scan live UPI QR or pay using your UPI ID"}
+                    </p>
                   </div>
-                  {section === "UPI" ? (
-                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-                  )}
-                </button>
+                </div>
+                {section === "UPI" ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                )}
+              </button>
 
-                {section === "UPI" && (
-                  <div className="divide-y divide-slate-100 border-t border-slate-100">
-                    {topPicks.map((app) => {
-                      const isSelected = selectedApp === app.id;
-                      return (
-                        <div
-                          key={app.id}
-                          className={`px-4 py-3 transition ${
-                            isSelected
-                              ? "bg-[#FFF9F6]"
-                              : "bg-white hover:bg-slate-50/60"
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              userPickedAppRef.current = true;
-                              setSelectedApp(app.id);
-                              setLocalError(null);
-                            }}
-                            className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span
-                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                                  isSelected
-                                    ? "border-[#2874F0]"
-                                    : "border-slate-300"
-                                }`}
-                              >
-                                {isSelected && (
-                                  <span className="h-2.5 w-2.5 rounded-full bg-[#2874F0]" />
-                                )}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <p className="text-sm font-bold text-[#141728]">
-                                    {app.name}
-                                  </p>
-                                  {app.offerUnlocked && app.badgeText && (
-                                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
-                                      {app.badgeText}
-                                    </span>
-                                  )}
-                                  {!app.offerUnlocked && app.isLastUsed && (
-                                    <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                                      Last Used
-                                    </span>
-                                  )}
-                                  {app.healthStatus !== "OPTIMAL" && (
-                                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                                      Low Success ({app.successRatePercent}%)
-                                    </span>
-                                  )}
-                                </div>
-                                {isSelected ? (
-                                  <p className="text-xs text-slate-500">
-                                    {app.offerUnlocked && app.campaignSubtitle
-                                      ? app.campaignSubtitle
-                                      : app.tagline}
-                                  </p>
-                                ) : (
-                                  app.amountToUnlock > 0 &&
-                                  app.badgeText && (
-                                    <p className="text-[11px] font-semibold text-amber-700">
-                                      Add ₹{Math.ceil(app.amountToUnlock)} for{" "}
-                                      {app.badgeText}
-                                    </p>
-                                  )
-                                )}
-                              </div>
-                            </div>
-
-                            <UpiBrandLogo app={app.id} size="sm" />
-                          </button>
-
-                          {isSelected && (
-                            <div className="mt-3 pl-8 space-y-2.5">
-                              <button
-                                type="button"
-                                disabled={
-                                  initiating || loading || items.length === 0
-                                }
-                                onClick={() => startUpiGateway(app.id)}
-                                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC200] text-sm font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                              >
-                                {initiating ? (
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                  <Lock className="h-3.5 w-3.5" />
-                                )}
-                                <span>
-                                  {platform !== "desktop"
-                                    ? `Pay ₹${total} via ${app.id}`
-                                    : `Pay ₹${total}`}
-                                </span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {/* Pay via UPI ID (Collect Request) */}
-                    <div className="px-4 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLocalError(null);
-                          setCollectInputOpen((v) => !v);
-                        }}
-                        className="flex min-h-[44px] w-full items-center justify-between text-left cursor-pointer"
-                      >
-                        <div className="pl-8">
-                          <p className="text-sm font-bold text-[#141728]">
-                            Your UPI ID (Collect Request)
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            Enter your UPI ID (e.g. name@okaxis) &amp; approve on
-                            phone
-                          </p>
-                        </div>
-                        {collectInputOpen ? (
-                          <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
-                        )}
-                      </button>
-
-                      {collectInputOpen && (
-                        <div className="mt-3 pl-8 space-y-2.5">
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              type="text"
-                              value={inlineUpiId}
-                              onChange={(e) => setInlineUpiId(e.target.value)}
-                              placeholder="e.g. yourname@okicici or 9876543210@ybl"
-                              className="h-11 flex-1 rounded-xl border border-slate-200 px-3 text-sm font-semibold text-[#141728] outline-none focus:border-[#2874F0]"
-                            />
-                            <button
-                              type="button"
-                              disabled={
-                                initiating || loading || !inlineUpiId.trim()
-                              }
-                              onClick={() =>
-                                startUpiGateway(selectedApp, inlineUpiId)
-                              }
-                              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#FFC200] px-4 text-xs sm:text-sm font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] disabled:opacity-50 cursor-pointer shrink-0"
-                            >
-                              {initiating ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Lock className="h-3.5 w-3.5" />
-                              )}
-                              <span>Verify &amp; Pay ₹{total}</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Pay with other UPI Apps */}
+              {section === "UPI" && (
+                <div className="divide-y divide-slate-100 border-t border-slate-100">
+                  {/* Option 1: Universal Mobile UPI App Chooser / Desktop QR */}
+                  <div
+                    className={`px-4 py-3.5 transition ${
+                      upiMode === "INTENT"
+                        ? "bg-[#FFF9F6]"
+                        : "bg-white hover:bg-slate-50/60"
+                    }`}
+                  >
                     <button
                       type="button"
-                      onClick={openAllAppsModal}
-                      className="flex min-h-[52px] w-full items-center justify-between px-4 py-3.5 text-left transition hover:bg-slate-50 cursor-pointer"
+                      onClick={() => {
+                        setUpiMode("INTENT");
+                        setLocalError(null);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left cursor-pointer"
                     >
-                      <div className="pl-8">
-                        <p className="text-sm font-bold text-[#2874F0]">
-                          Pay with other UPI Apps
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Amazon Pay, CRED, custom UPI ID or Scan QR
-                        </p>
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                            upiMode === "INTENT"
+                              ? "border-[#2874F0]"
+                              : "border-slate-300"
+                          }`}
+                        >
+                          {upiMode === "INTENT" && (
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#2874F0]" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-sm font-extrabold text-[#141728]">
+                              {platform !== "desktop"
+                                ? "Pay by any UPI App"
+                                : "Scan & Pay with any UPI App"}
+                            </p>
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              Recommended
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
+                            {platform === "android"
+                              ? "Opens your phone's UPI app chooser — only UPI apps installed on your device will appear."
+                              : platform === "ios"
+                              ? "Redirects directly to an installed UPI app on your iPhone, with QR & UPI ID fallback."
+                              : "Generate a live UPI QR code and scan it from any UPI app on your mobile phone."}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <UpiBrandLogo app="OTHER" size="sm" />
-                        <ChevronRight className="h-4 w-4 text-slate-400" />
+                      <UpiBrandLogo app="OTHER" size="sm" />
+                    </button>
+
+                    {upiMode === "INTENT" && (
+                      <div className="mt-3 pl-8">
+                        <button
+                          type="button"
+                          disabled={
+                            initiating || loading || items.length === 0
+                          }
+                          onClick={() => startUpiGateway("INTENT")}
+                          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC200] text-sm sm:text-base font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+                        >
+                          {initiating ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Lock className="h-4 w-4" />
+                          )}
+                          <span>
+                            {platform !== "desktop"
+                              ? `Pay ₹${total} via UPI App`
+                              : `Show UPI QR & Pay ₹${total}`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Option 2: Add New UPI ID (Collect Request) */}
+                  <div
+                    className={`px-4 py-3.5 transition ${
+                      upiMode === "COLLECT"
+                        ? "bg-[#FFF9F6]"
+                        : "bg-white hover:bg-slate-50/60"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUpiMode("COLLECT");
+                        setLocalError(null);
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                            upiMode === "COLLECT"
+                              ? "border-[#2874F0]"
+                              : "border-slate-300"
+                          }`}
+                        >
+                          {upiMode === "COLLECT" && (
+                            <span className="h-2.5 w-2.5 rounded-full bg-[#2874F0]" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#141728]">
+                            Add New UPI ID
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Enter your UPI ID (e.g. yourname@okaxis) &amp;
+                            approve on your phone
+                          </p>
+                        </div>
                       </div>
                     </button>
+
+                    {upiMode === "COLLECT" && (
+                      <div className="mt-3 pl-8 space-y-2.5">
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={inlineUpiId}
+                            onChange={(e) => setInlineUpiId(e.target.value)}
+                            placeholder="e.g. yourname@okicici or 9876543210@ybl"
+                            className="h-11 flex-1 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#141728] outline-none focus:border-[#2874F0]"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              initiating || loading || !inlineUpiId.trim()
+                            }
+                            onClick={() =>
+                              startUpiGateway("COLLECT", inlineUpiId)
+                            }
+                            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#FFC200] px-4 text-xs sm:text-sm font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            {initiating ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5" />
+                            )}
+                            <span>Verify &amp; Pay ₹{total}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </>
+                </div>
+              )}
+            </div>
           )}
 
           {allowCashPayment && (
@@ -1070,135 +802,39 @@ export function PaymentView({
         </div>
       </div>
 
-      {/* Bottom Sheet Modal: All UPI Apps + Custom UPI ID */}
-      {allAppsOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 p-0 sm:p-4 backdrop-blur-xs">
-          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-extrabold text-[#141728]">
-                All UPI apps
-              </h3>
-              <button
-                type="button"
-                onClick={closeAllAppsModal}
-                className="rounded-full p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                aria-label="Close all UPI apps"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
-              {rankedAllApps.map((app) => {
-                const active = selectedApp === app.id;
-                return (
-                  <button
-                    key={app.id}
-                    type="button"
-                    onClick={() => {
-                      userPickedAppRef.current = true;
-                      setSelectedApp(app.id);
-                    }}
-                    className={`relative flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center transition cursor-pointer ${
-                      active
-                        ? "border-[#2874F0] bg-blue-50/50 ring-2 ring-[#2874F0]/20"
-                        : "border-slate-100 hover:border-slate-200 hover:bg-slate-50"
-                    }`}
-                  >
-                    {app.rank === 1 && (
-                      <span className="absolute -top-2 rounded-full bg-[#F96D2F] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                        #1 Pick
-                      </span>
-                    )}
-                    <UpiBrandLogo app={app.id} size="md" />
-                    <span className="truncate w-full text-xs font-bold text-[#141728]">
-                      {app.id}
-                    </span>
-                    {app.offerUnlocked && app.badgeText && (
-                      <span className="truncate w-full text-[9px] font-extrabold text-emerald-700">
-                        {app.badgeText}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => startUpiGateway(selectedApp)}
-                className="flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-slate-100 p-2.5 text-center transition hover:border-slate-200 hover:bg-slate-50 cursor-pointer"
-              >
-                <UpiBrandLogo app="OTHER" size="md" />
-                <span className="text-xs font-bold text-[#141728]">QR Pay</span>
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Or Pay via UPI ID
-              </label>
-              <input
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                placeholder="e.g. yourname@okaxis or phone@naviaxis"
-                className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm font-semibold text-[#141728] outline-none focus:border-[#2874F0]"
-              />
-              {localError && (
-                <p className="text-xs font-semibold text-rose-600">
-                  {localError}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={initiating || loading}
-                onClick={() => startUpiGateway(selectedApp, upiId)}
-                className="mt-1 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC200] text-sm sm:text-base font-extrabold text-[#141728] shadow-xs transition hover:bg-[#F5B700] cursor-pointer"
-              >
-                {initiating ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Lock className="h-4 w-4" />
-                )}
-                <span>Pay ₹{total} with {selectedApp}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Real-World UPI Gateway Redirect / QR / Verification Screen */}
+      {/* Real-World UPI Redirect / QR / Verification Screen */}
       {gatewaySession && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 p-0 sm:p-4 backdrop-blur-xs">
           <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl">
-            {redirectingApp ? (
+            {redirectingToDevice ? (
               <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="relative flex h-16 w-16 items-center justify-center">
                   <Loader2 className="h-16 w-16 animate-spin text-[#2874F0]/30" />
                   <div className="absolute">
-                    <UpiBrandLogo app={redirectingApp} size="md" />
+                    <UpiBrandLogo app="OTHER" size="md" />
                   </div>
                 </div>
                 <p className="mt-5 text-base font-extrabold text-[#141728]">
-                  Redirecting to {redirectingApp}...
+                  Opening your UPI apps...
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Please do not press back or close this window
+                  Choose any UPI app installed on your phone to pay ₹
+                  {gatewaySession.amount.toFixed(0)}
                 </p>
               </div>
             ) : (
               <div>
                 <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
                   <div className="flex items-center gap-3 min-w-0">
-                    <UpiBrandLogo
-                      app={(gatewaySession.upiApp as UpiAppId) || "Navi"}
-                      size="md"
-                    />
+                    <UpiBrandLogo app="OTHER" size="md" />
                     <div className="min-w-0">
                       <p className="truncate text-sm sm:text-base font-extrabold text-[#141728]">
                         {platform === "desktop" &&
                         gatewaySession.mode !== "COLLECT"
                           ? "Scan QR and Pay"
-                          : `${gatewaySession.upiApp} • UPI Checkout`}
+                          : gatewaySession.mode === "COLLECT"
+                          ? "Approve UPI Request"
+                          : "Pay via Installed UPI App"}
                       </p>
                       <p className="truncate font-mono text-[11px] text-slate-500">
                         Ref: {gatewaySession.gatewayOrderId}
@@ -1234,7 +870,8 @@ export function PaymentView({
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-900">
                       Merchant UPI ID is still set to the default placeholder (
                       <span className="font-mono">{gatewaySession.merchantVpa}</span>
-                      ). Ask Admin to set a real Merchant UPI ID in System Settings or Canteen Settings to accept live payments.
+                      ). Ask Admin to set a real Merchant UPI ID in System
+                      Settings or Canteen Settings to accept live payments.
                     </div>
                   )}
 
@@ -1246,7 +883,7 @@ export function PaymentView({
                         {liveStatus === "AUTHORIZED" ||
                         liveStatus === "VERIFIED"
                           ? "Payment Verified by Gateway"
-                          : "Listening for payment confirmation..."}
+                          : "Waiting for payment confirmation..."}
                       </span>
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono text-indigo-700">
@@ -1272,45 +909,48 @@ export function PaymentView({
                         and approve ₹{gatewaySession.amount.toFixed(2)} with
                         your UPI PIN.
                       </p>
-                      <a
-                        href={activeDeepLink}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141728] px-4 text-xs font-bold text-white transition hover:bg-[#242945]"
-                      >
-                        <span>Open UPI App</span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+                      {platform !== "desktop" && (
+                        <a
+                          href={activeDeepLink}
+                          onClick={() => setIntentLaunched(true)}
+                          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#141728] px-4 text-xs font-bold text-white transition hover:bg-[#242945]"
+                        >
+                          <span>Open Installed UPI App</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
                     </div>
                   ) : platform !== "desktop" && !showQrOnMobile ? (
-                    /* Mobile Direct UPI App Redirect Panel */
+                    /* Mobile OS Installed UPI App Chooser Redirect Panel */
                     <div className="flex flex-col items-center rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
                       {intentLaunched && (
                         <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
-                          {gatewaySession.upiApp} launch requested. Complete
-                          payment in {gatewaySession.upiApp} and return here.
+                          UPI app chooser opened. Complete ₹
+                          {gatewaySession.amount.toFixed(0)} payment in your
+                          chosen UPI app and return here.
                         </div>
                       )}
 
                       <a
                         href={activeDeepLink}
                         onClick={() => setIntentLaunched(true)}
-                        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#141728] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#232844]"
+                        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#FFC200] px-4 text-sm font-extrabold text-[#141728] shadow-sm transition hover:bg-[#F5B700]"
                       >
-                        <UpiBrandLogo
-                          app={(gatewaySession.upiApp as UpiAppId) || "Navi"}
-                          size="sm"
-                        />
-                        <span>Open {gatewaySession.upiApp} to Pay</span>
-                        <ExternalLink className="h-4 w-4 text-[#FF8749]" />
+                        <Smartphone className="h-4 w-4" />
+                        <span>
+                          Open Installed UPI App • ₹
+                          {gatewaySession.amount.toFixed(0)}
+                        </span>
+                        <ExternalLink className="h-4 w-4" />
                       </a>
 
+                      <p className="text-[11px] text-slate-500">
+                        {platform === "android"
+                          ? "Android will display only the UPI apps downloaded on your phone."
+                          : "If Safari does not launch an app automatically, use Show QR Code below or pay via UPI ID."}
+                      </p>
+
                       <div className="flex flex-wrap items-center justify-center gap-2 w-full">
-                        <a
-                          href={gatewaySession.upiUri}
-                          onClick={() => setIntentLaunched(true)}
-                          className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                        >
-                          <span>Any UPI App</span>
-                        </a>
                         <button
                           type="button"
                           onClick={() => setShowQrOnMobile(true)}
@@ -1318,6 +958,24 @@ export function PaymentView({
                         >
                           <QrCode className="h-3.5 w-3.5 text-[#F96D2F]" />
                           <span>Show QR Code</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard
+                              ?.writeText(gatewaySession.upiUri)
+                              .then(() => {
+                                setCopiedUri(true);
+                                setTimeout(() => setCopiedUri(false), 1800);
+                              })
+                              .catch(() => {});
+                          }}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>
+                            {copiedUri ? "Copied Link" : "Copy UPI Link"}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -1327,25 +985,13 @@ export function PaymentView({
                       <QrMatrix
                         seedText={gatewaySession.upiUri}
                         className="h-44 w-44 sm:h-48 sm:w-48 rounded-2xl border border-slate-200 bg-white p-2 shadow-xs"
-                        ariaLabel={`UPI QR for ${gatewaySession.upiApp}`}
+                        ariaLabel="UPI Payment QR Code"
                       />
-
-                      <div className="flex items-center justify-center gap-2">
-                        {(["GPay", "PhonePe", "Paytm", "BHIM", "Navi"] as UpiAppId[]).map(
-                          (badgeApp) => (
-                            <UpiBrandLogo
-                              key={badgeApp}
-                              app={badgeApp}
-                              size="sm"
-                            />
-                          )
-                        )}
-                      </div>
 
                       <p className="text-xs font-semibold text-slate-600">
                         {platform === "desktop"
                           ? `Scan with any UPI app on your phone (₹${gatewaySession.amount.toFixed(2)} auto-filled)`
-                          : `Scan QR or tap below to launch ${gatewaySession.upiApp}`}
+                          : "Scan with any UPI app or tap below to open your phone's UPI apps"}
                       </p>
 
                       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1356,7 +1002,7 @@ export function PaymentView({
                             className="inline-flex h-9 items-center gap-1 rounded-lg bg-[#141728] px-3 text-xs font-bold text-white cursor-pointer"
                           >
                             <Smartphone className="h-3.5 w-3.5" />
-                            <span>Open {gatewaySession.upiApp}</span>
+                            <span>Open UPI App</span>
                           </button>
                         )}
                         <button
@@ -1405,10 +1051,9 @@ export function PaymentView({
                         <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Find the 12-digit UPI Ref / UTR ID in your{" "}
-                        {gatewaySession.upiApp} payment receipt. Counter staff
-                        will verify it against received ₹
-                        {gatewaySession.amount.toFixed(0)}.
+                        Find the 12-digit UPI Ref / UTR ID in your UPI app
+                        payment receipt. Counter staff will verify it against
+                        received ₹{gatewaySession.amount.toFixed(0)}.
                       </p>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
@@ -1448,7 +1093,7 @@ export function PaymentView({
                     onClick={cancelGateway}
                     className="w-full py-2 text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
                   >
-                    Cancel &amp; Choose Another App
+                    Cancel &amp; Change Payment Method
                   </button>
                 </div>
               </div>

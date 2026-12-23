@@ -1462,7 +1462,6 @@ export function CanteenXApp() {
           branchId={selectedBranch.id}
           branchName={selectedBranch.name}
           items={cart}
-          walletBalance={user.walletBalance ?? 0}
           orderType={orderType}
           tableId={selectedTableId}
           gstPercent={selectedBranch.gstPercent ?? 5}

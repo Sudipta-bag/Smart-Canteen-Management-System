@@ -41,7 +41,6 @@ interface DeptOverview {
     rollNumber?: string | null;
     studentOrStaffId?: string | null;
     semester?: string | null;
-    walletBalance: number;
     loyaltyPoints: number;
     _count?: { orders: number };
   }>;
@@ -164,8 +163,9 @@ export default function DepartmentPortalPage() {
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="font-bold text-[#141728]">
-                          ₹{Math.round(m.walletBalance)} wallet
+                        <span className="font-bold text-slate-600">
+                          {m._count?.orders ?? 0}{" "}
+                          {(m._count?.orders ?? 0) === 1 ? "order" : "orders"}
                         </span>
                         <Badge
                           variant={

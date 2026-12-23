@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { formatOrderDateTime } from "@/lib/istTime";
+import { formatUpiMethodLabel } from "@/lib/upiLinks";
 import { OrderDTO } from "@/types/order";
 import { QrMatrix } from "./QrMatrix";
 import { OrderReviewPanel, ReviewSubmitResponse } from "./OrderReviewPanel";
@@ -234,11 +235,10 @@ export function CouponView({
                 Payment Via
               </span>
               <span className="font-bold text-[#141728]">
-                {order.paymentMethod === "CASH"
-                  ? "Cash at Counter"
-                  : order.paymentTransaction?.upiApp
-                  ? `${order.paymentTransaction.upiApp} UPI`
-                  : order.paymentMethod || "UPI"}
+                {formatUpiMethodLabel(
+                  order.paymentTransaction?.upiApp,
+                  order.paymentMethod
+                )}
               </span>
             </div>
             {order.paymentTransaction?.transactionRef && (

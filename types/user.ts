@@ -32,7 +32,6 @@ export interface AuthCustomer {
   branchId?: string | null;
   branchName?: string | null;
   loyaltyPoints: number;
-  walletBalance: number;
 }
 
 export interface SessionUser {
@@ -44,7 +43,6 @@ export interface SessionUser {
   role: SessionRole;
   branchId?: string | null;
   branchName?: string | null;
-  walletBalance?: number;
   loyaltyPoints?: number;
   studentOrStaffId?: string | null;
   rollNumber?: string | null;

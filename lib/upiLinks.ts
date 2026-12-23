@@ -1,5 +1,3 @@
-import type { UpiAppId } from "@/components/canteenx/UpiBrandLogos";
-
 export type DevicePlatform = "android" | "ios" | "desktop";
 
 export function detectDevicePlatform(): DevicePlatform {
@@ -14,55 +12,37 @@ export function detectDevicePlatform(): DevicePlatform {
   return "desktop";
 }
 
-const ANDROID_UPI_PACKAGES: Partial<Record<UpiAppId, string>> = {
-  Navi: "com.naviapp",
-  GPay: "com.google.android.apps.nbu.paisa.user",
-  PhonePe: "com.phonepe.app",
-  BHIM: "in.org.npci.upiapp",
-  Paytm: "net.one97.paytm",
-  "Amazon Pay": "in.amazon.mShop.android.shopping",
-  CRED: "com.dreamplug.androidapp",
-};
-
-const IOS_UPI_SCHEMES: Partial<Record<UpiAppId, string>> = {
-  Navi: "navi://upi/pay",
-  GPay: "tez://upi/pay",
-  PhonePe: "phonepe://pay",
-  BHIM: "bhim://upi/pay",
-  Paytm: "paytmmp://pay",
-  "Amazon Pay": "amazonpay://upi/pay",
-  CRED: "cred://upi/pay",
-};
-
 /**
- * Builds a platform-appropriate deep link for launching the selected UPI app:
- * - Android: Chrome/WebView intent:// URI targeting the exact app package with fallback to generic upi://
- * - iOS: App-specific URL scheme (tez://, phonepe://, paytmmp://, etc.)
- * - Desktop: Standard upi:// URI (used for QR rendering, not redirect)
+ * Builds the universal NPCI UPI deep link (`upi://pay?...`) without forcing any
+ * hardcoded app package or scheme.
+ *
+ * - Android: Triggers the native Android OS app chooser showing ONLY UPI apps
+ *   actually installed on the user's device.
+ * - iOS: Launches any UPI app registered to handle `upi://` on the device.
+ * - Desktop: Used for QR generation so any mobile UPI app can scan and pay.
  */
 export function buildUpiAppDeepLink(
   upiUri: string,
-  app: UpiAppId | string,
-  platform: DevicePlatform
+  _app?: string,
+  _platform?: DevicePlatform
 ): string {
-  const queryIndex = upiUri.indexOf("?");
-  const query = queryIndex >= 0 ? upiUri.slice(queryIndex + 1) : "";
-
-  if (platform === "android") {
-    const pkg = ANDROID_UPI_PACKAGES[app as UpiAppId];
-    if (pkg && query) {
-      return `intent://pay?${query}#Intent;scheme=upi;package=${pkg};end`;
-    }
-    return upiUri;
-  }
-
-  if (platform === "ios") {
-    const schemeBase = IOS_UPI_SCHEMES[app as UpiAppId];
-    if (schemeBase && query) {
-      return `${schemeBase}?${query}`;
-    }
-    return upiUri;
-  }
-
   return upiUri;
+}
+
+/**
+ * Formats a clean human-readable UPI method label without duplicating "UPI UPI".
+ */
+export function formatUpiMethodLabel(
+  upiApp?: string | null,
+  paymentMethod?: string | null
+): string {
+  if (paymentMethod === "CASH") return "Cash at Counter";
+  const cleaned = upiApp?.trim();
+  if (cleaned) {
+    if (cleaned.toUpperCase() === "UPI" || cleaned.toLowerCase() === "system upi") {
+      return "UPI";
+    }
+    return `${cleaned} UPI`;
+  }
+  return paymentMethod || "UPI";
 }

@@ -275,7 +275,7 @@ export async function initiateUpiPayment(input: InitiateUpiPaymentInput) {
     throw new Error("Invalid UPI ID format (expected format: name@bank).");
   }
 
-  const upiApp = input.upiApp?.trim() || "Navi";
+  const upiApp = input.upiApp?.trim() || "UPI";
   const gatewayOrderId = generateGatewayOrderId("PAY");
   const {
     pa: merchantVpa,
@@ -736,9 +736,13 @@ export async function createOrder(input: CreateOrderInput) {
     throw new Error("Invalid UPI ID format (expected format: name@bank).");
   }
 
+  const specificApp =
+    input.upiApp && input.upiApp.trim().toUpperCase() !== "UPI"
+      ? input.upiApp.trim()
+      : "";
   const paymentNoteTag =
-    input.paymentMethod === "UPI" && (input.upiApp || trimmedUpiId)
-      ? `[UPI: ${[input.upiApp, trimmedUpiId].filter(Boolean).join(" / ")}]`
+    input.paymentMethod === "UPI" && (specificApp || trimmedUpiId)
+      ? `[UPI: ${[specificApp, trimmedUpiId].filter(Boolean).join(" / ")}]`
       : "";
 
   return runWriteTransaction(async (tx) => {

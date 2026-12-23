@@ -97,7 +97,10 @@ export async function POST(req: NextRequest) {
             customerId: session.customerId,
             tableId: body?.tableId || undefined,
             orderType: body?.orderType || "TAKEAWAY",
-            upiApp: typeof body?.upiApp === "string" ? body.upiApp : "Navi",
+            upiApp:
+              typeof body?.upiApp === "string" && body.upiApp.trim()
+                ? body.upiApp.trim()
+                : "UPI",
             upiId: typeof body?.upiId === "string" ? body.upiId : undefined,
             items: body?.items,
           }),

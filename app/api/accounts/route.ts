@@ -1,7 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getServerSession } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { notifyCustomer, notifyRoles } from "@/services/notificationService";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +14,7 @@ export async function GET() {
       );
     }
 
-    const [orders, wallets, branches] = await Promise.all([
+    const [orders, branches] = await Promise.all([
       prisma.order.findMany({
         orderBy: { createdAt: "desc" },
         include: {
@@ -36,23 +35,6 @@ export async function GET() {
           },
         },
       }),
-      prisma.customer.findMany({
-        where: { accountType: { in: ["STUDENT", "FACULTY"] } },
-        orderBy: { name: "asc" },
-        select: {
-          id: true,
-          name: true,
-          accountType: true,
-          email: true,
-          phone: true,
-          studentOrStaffId: true,
-          rollNumber: true,
-          department: true,
-          walletBalance: true,
-          loyaltyPoints: true,
-          _count: { select: { orders: true } },
-        },
-      }),
       prisma.branch.findMany({
         select: { id: true, name: true, location: true },
         orderBy: { name: "asc" },
@@ -69,7 +51,6 @@ export async function GET() {
     const paidRevenue = paidOrders.reduce((s, o) => s + o.totalAmount, 0);
     const pendingAmount = unpaidOrders.reduce((s, o) => s + o.totalAmount, 0);
     const totalGstCollected = paidOrders.reduce((s, o) => s + o.tax, 0);
-    const totalWalletLiability = wallets.reduce((s, w) => s + w.walletBalance, 0);
 
     const methodMap = new Map<string, { method: string; count: number; amount: number }>();
     for (const o of paidOrders) {
@@ -113,104 +94,17 @@ export async function GET() {
         paidRevenue,
         pendingAmount,
         totalGstCollected,
-        totalWalletLiability,
         paidCount: paidOrders.length,
         unpaidCount: unpaidOrders.length,
       },
       paymentMethods: Array.from(methodMap.values()),
       branchLedger: Array.from(branchMap.values()),
       orders,
-      wallets,
     });
   } catch (error) {
     console.error("GET /api/accounts error:", error);
     return NextResponse.json(
       { error: "Failed to load accounts portal data." },
-      { status: 500 }
-    );
-  }
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    const session = await getServerSession();
-    if (!session || session.role !== "ACCOUNTS") {
-      return NextResponse.json(
-        { error: "Only Accounts Portal officers can recharge campus wallets." },
-        { status: 403 }
-      );
-    }
-
-    const body = await req.json();
-    const action = body?.action;
-
-    if (action === "recharge-wallet") {
-      const customerId = String(body?.customerId ?? "").trim();
-      const amount = Number(body?.amount);
-
-      if (!customerId) {
-        return NextResponse.json(
-          { error: "Customer id is required." },
-          { status: 400 }
-        );
-      }
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 50000) {
-        return NextResponse.json(
-          { error: "Recharge amount must be between ₹1 and ₹50,000." },
-          { status: 400 }
-        );
-      }
-
-      const target = await prisma.customer.findUnique({
-        where: { id: customerId },
-      });
-      if (!target) {
-        return NextResponse.json(
-          { error: "Campus account not found." },
-          { status: 404 }
-        );
-      }
-
-      const updated = await prisma.customer.update({
-        where: { id: customerId },
-        data: { walletBalance: { increment: amount } },
-        select: {
-          id: true,
-          name: true,
-          accountType: true,
-          department: true,
-          walletBalance: true,
-          studentOrStaffId: true,
-        },
-      });
-
-      await notifyCustomer({
-        recipientId: updated.id,
-        title: `Campus Wallet Credited (+₹${Math.round(amount)})`,
-        message: `Added by ${session.name} (Accounts Portal). New balance: ₹${Math.round(updated.walletBalance)}.`,
-        category: "WALLET",
-        link: "/",
-      });
-
-      if (updated.department) {
-        await notifyRoles({
-          accountTypes: ["DEPARTMENT"],
-          department: updated.department,
-          title: `Department Wallet Top-Up • ${updated.name}`,
-          message: `+₹${Math.round(amount)} credited via Accounts Portal.`,
-          category: "WALLET",
-          link: "/department-portal",
-        });
-      }
-
-      return NextResponse.json({ customer: updated });
-    }
-
-    return NextResponse.json({ error: "Invalid accounts action." }, { status: 400 });
-  } catch (error) {
-    console.error("POST /api/accounts error:", error);
-    return NextResponse.json(
-      { error: "Failed to process accounts operation." },
       { status: 500 }
     );
   }

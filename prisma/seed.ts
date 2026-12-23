@@ -766,7 +766,6 @@ async function main() {
         phone: "9876543210",
         studentOrStaffId: "STU-2026-001",
         loyaltyPoints: 50,
-        walletBalance: 1200,
       },
     });
   }

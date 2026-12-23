@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { fetchAuthSession } from "@/lib/clientCache";
+import { formatUpiMethodLabel } from "@/lib/upiLinks";
 import { SessionUser } from "@/types/user";
 
 type RangePreset = "today" | "7d" | "30d" | "month" | "all" | "custom";
@@ -633,7 +634,10 @@ export default function ReportsPage() {
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-[#141728]">
                             {order.upiApp
-                              ? `${order.upiApp} UPI`
+                              ? formatUpiMethodLabel(
+                                  order.upiApp,
+                                  order.paymentMethod
+                                )
                               : order.paymentMethod}
                           </span>
                           <Badge

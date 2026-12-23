@@ -645,7 +645,7 @@ export function NotificationBell({ onOpenMyOrders }: NotificationBellProps) {
                     : "You're all caught up"}
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                  Live updates for orders, kitchen readiness, wallet recharges,
+                  Live updates for orders, kitchen readiness, billing,
                   and inventory alerts appear here automatically.
                 </p>
               </div>

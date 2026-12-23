@@ -91,7 +91,6 @@ export interface OtpVerifyResult {
     semester: string | null;
     branchId: string | null;
     branchName: string | null;
-    walletBalance: number;
     loyaltyPoints: number;
   };
 }
@@ -275,7 +274,6 @@ export async function registerAccount(
         rollNumber: input.rollNumber?.trim() || null,
         department: input.department?.trim() || null,
         semester: input.semester?.trim() || null,
-        walletBalance: 500,
         loyaltyPoints: 25,
       },
     });
@@ -616,7 +614,6 @@ export async function verifyLoginOtp(
       semester: customer.semester,
       branchId,
       branchName,
-      walletBalance: customer.walletBalance,
       loyaltyPoints: customer.loyaltyPoints,
     },
   };

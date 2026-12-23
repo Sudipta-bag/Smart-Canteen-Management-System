@@ -8,43 +8,26 @@ import {
 import React, { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
+  CreditCard,
   IndianRupee,
   Lock,
-  Plus,
   ReceiptIndianRupee,
-  Wallet,
 } from "lucide-react";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { OrderDTO, PaymentMethod } from "@/types/order";
 import { fetchAuthSession } from "@/lib/clientCache";
 import { SessionUser } from "@/types/user";
-
-interface WalletAccount {
-  id: string;
-  name: string;
-  accountType: string;
-  email?: string | null;
-  phone?: string | null;
-  studentOrStaffId?: string | null;
-  rollNumber?: string | null;
-  department?: string | null;
-  walletBalance: number;
-  _count?: { orders: number };
-}
 
 interface AccountsData {
   summary: {
     paidRevenue: number;
     pendingAmount: number;
     totalGstCollected: number;
-    totalWalletLiability: number;
     paidCount: number;
     unpaidCount: number;
   };
@@ -57,7 +40,6 @@ interface AccountsData {
     orderCount: number;
   }>;
   orders: OrderDTO[];
-  wallets: WalletAccount[];
 }
 
 export default function AccountsPortalPage() {
@@ -65,10 +47,6 @@ export default function AccountsPortalPage() {
   const [authLoaded, setAuthLoaded] = useState(false);
   const [data, setData] = useState<AccountsData | null>(null);
 
-  const [rechargeTarget, setRechargeTarget] = useState<WalletAccount | null>(null);
-  const [rechargeAmount, setRechargeAmount] = useState("500");
-  const [recharging, setRecharging] = useState(false);
-  const [rechargeError, setRechargeError] = useState<string | null>(null);
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [settleMethod, setSettleMethod] = useState<PaymentMethod>("UPI");
 
@@ -97,35 +75,6 @@ export default function AccountsPortalPage() {
   const isAccounts =
     user?.role === "ACCOUNTS" || user?.accountType === "ACCOUNTS";
 
-  async function handleRecharge(e: React.FormEvent) {
-    e.preventDefault();
-    if (!rechargeTarget) return;
-    setRechargeError(null);
-    setRecharging(true);
-    try {
-      const res = await fetch("/api/accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "recharge-wallet",
-          customerId: rechargeTarget.id,
-          amount: Number(rechargeAmount),
-        }),
-      });
-      const resJson = await res.json();
-      if (!res.ok) {
-        setRechargeError(resJson.error || "Unable to recharge wallet.");
-        return;
-      }
-      setRechargeTarget(null);
-      await loadAccounts();
-    } catch {
-      setRechargeError("Network error while recharging wallet.");
-    } finally {
-      setRecharging(false);
-    }
-  }
-
   async function handleSettle(orderId: string) {
     setSettlingId(orderId);
     try {
@@ -150,7 +99,7 @@ export default function AccountsPortalPage() {
   return (
     <DashboardLayout
       title="Accounts & Finance Portal"
-      subtitle="Campus revenue ledger, GST reconciliation, settlements & wallet top-ups"
+      subtitle="Campus revenue ledger, GST reconciliation & invoice settlements"
     >
       {authLoaded && !isAccounts ? (
         <Card className="p-8 text-center">
@@ -161,7 +110,7 @@ export default function AccountsPortalPage() {
             Accounts Portal Access Only
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Sign in via Accounts Portal to manage settlements and wallet top-ups.
+            Sign in via Accounts Portal to manage revenue ledgers and invoice settlements.
           </p>
         </Card>
       ) : (
@@ -187,17 +136,17 @@ export default function AccountsPortalPage() {
               accentBg="bg-amber-50 text-amber-600"
             />
             <StatCard
-              title="Campus Wallet Liability"
-              value={`₹${Math.round(data?.summary.totalWalletLiability ?? 0).toLocaleString("en-IN")}`}
-              subtitle={`${data?.wallets.length ?? 0} active wallets`}
-              icon={<Wallet className="h-5 w-5" />}
+              title="Total Invoices"
+              value={(data?.summary.paidCount ?? 0) + (data?.summary.unpaidCount ?? 0)}
+              subtitle={`${data?.summary.paidCount ?? 0} paid • ${data?.summary.unpaidCount ?? 0} unpaid`}
+              icon={<CreditCard className="h-5 w-5" />}
               accentBg="bg-emerald-50 text-emerald-600"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Branch Ledger */}
-            <Card className="p-5 lg:col-span-6">
+            <Card className="p-5 lg:col-span-7">
               <h2 className="text-base font-extrabold text-[#141728]">
                 Branch Revenue Ledger
               </h2>
@@ -228,50 +177,39 @@ export default function AccountsPortalPage() {
               </div>
             </Card>
 
-            {/* Campus Wallet Recharges */}
-            <Card className="p-5 lg:col-span-6">
+            {/* Payment Method Breakdown */}
+            <Card className="p-5 lg:col-span-5">
               <h2 className="text-base font-extrabold text-[#141728]">
-                Student &amp; Faculty Campus Wallets
+                Payment Method Breakdown
               </h2>
               <p className="text-xs text-slate-500">
-                Top up campus wallet balances instantly
+                Settled revenue by payment channel
               </p>
-              <div className="mt-4 max-h-72 divide-y divide-slate-100 overflow-y-auto pr-1">
-                {(data?.wallets ?? []).map((w) => (
-                  <div
-                    key={w.id}
-                    className="flex items-center justify-between gap-2 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-extrabold text-[#141728]">
-                        {w.name}{" "}
-                        <span className="font-normal text-slate-400">
-                          ({w.accountType})
-                        </span>
-                      </p>
-                      <p className="truncate text-[11px] text-slate-500">
-                        {w.rollNumber || w.studentOrStaffId || w.email || w.phone}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span className="font-extrabold text-[#141728]">
-                        ₹{Math.round(w.walletBalance)}
+              <div className="mt-4 divide-y divide-slate-100">
+                {(data?.paymentMethods ?? []).length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-400">
+                    No settled payments recorded yet.
+                  </p>
+                ) : (
+                  (data?.paymentMethods ?? []).map((m) => (
+                    <div
+                      key={m.method}
+                      className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                    >
+                      <div>
+                        <p className="font-extrabold text-[#141728]">
+                          {m.method}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {m.count} {m.count === 1 ? "invoice" : "invoices"}
+                        </p>
+                      </div>
+                      <span className="font-extrabold text-emerald-600">
+                        ₹{Math.round(m.amount).toLocaleString("en-IN")}
                       </span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setRechargeTarget(w);
-                          setRechargeAmount("500");
-                          setRechargeError(null);
-                        }}
-                      >
-                        <Plus className="h-3 w-3" />
-                        <span>Top Up</span>
-                      </Button>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </Card>
           </div>
@@ -385,39 +323,6 @@ export default function AccountsPortalPage() {
               </table>
             </div>
           </Card>
-
-          <Modal
-            open={Boolean(rechargeTarget)}
-            onClose={() => setRechargeTarget(null)}
-            title={
-              rechargeTarget
-                ? `Top Up Wallet: ${rechargeTarget.name}`
-                : "Top Up Wallet"
-            }
-          >
-            <form onSubmit={handleRecharge} className="space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
-                Current Balance: ₹{Math.round(rechargeTarget?.walletBalance ?? 0)}
-              </div>
-              <Input
-                label="Recharge Amount (₹) *"
-                type="number"
-                required
-                min={1}
-                max={50000}
-                value={rechargeAmount}
-                onChange={(e) => setRechargeAmount(e.target.value)}
-              />
-              {rechargeError && (
-                <p className="text-xs font-semibold text-rose-600">
-                  {rechargeError}
-                </p>
-              )}
-              <Button type="submit" isLoading={recharging} className="w-full">
-                Add ₹{rechargeAmount || 0} to Wallet
-              </Button>
-            </form>
-          </Modal>
         </div>
       )}
     </DashboardLayout>

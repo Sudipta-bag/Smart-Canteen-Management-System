@@ -30,7 +30,6 @@ export async function GET() {
         branchId: true,
         branch: { select: { id: true, name: true } },
         loyaltyPoints: true,
-        walletBalance: true,
         _count: { select: { orders: true } },
       },
     });
@@ -82,15 +81,6 @@ export async function POST(req: NextRequest) {
       ? String(body.studentOrStaffId).trim()
       : null;
 
-    const walletBalance =
-      body?.walletBalance !== undefined ? Number(body.walletBalance) : 500;
-    if (!Number.isFinite(walletBalance) || walletBalance < 0 || walletBalance > 100000) {
-      return NextResponse.json(
-        { error: "Wallet balance must be between ₹0 and ₹1,00,000." },
-        { status: 400 }
-      );
-    }
-
     const existing = await prisma.customer.findFirst({
       where: {
         OR: [
@@ -114,7 +104,6 @@ export async function POST(req: NextRequest) {
         email: normalizedEmail,
         phone: normalizedPhone,
         studentOrStaffId,
-        walletBalance: Math.round(walletBalance * 100) / 100,
       },
       select: {
         id: true,
@@ -123,7 +112,6 @@ export async function POST(req: NextRequest) {
         email: true,
         phone: true,
         studentOrStaffId: true,
-        walletBalance: true,
       },
     });
     return NextResponse.json({ customer }, { status: 201 });

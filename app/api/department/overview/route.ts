@@ -42,7 +42,6 @@ export async function GET() {
         studentOrStaffId: true,
         rollNumber: true,
         semester: true,
-        walletBalance: true,
         loyaltyPoints: true,
         _count: { select: { orders: true } },
       },

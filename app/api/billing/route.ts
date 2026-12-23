@@ -16,7 +16,6 @@ const ALLOWED_PAYMENT_METHODS: PaymentMethod[] = [
   "CASH",
   "UPI",
   "CARD",
-  "WALLET",
   "NET_BANKING",
 ];
 

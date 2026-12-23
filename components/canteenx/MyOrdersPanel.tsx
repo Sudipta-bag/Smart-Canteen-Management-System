@@ -33,6 +33,7 @@ import {
   formatRelativeOrderDateTime,
   getIstDateKey,
 } from "@/lib/istTime";
+import { formatUpiMethodLabel } from "@/lib/upiLinks";
 import { BranchDTO, MenuItemDTO } from "@/types/menu";
 import { OrderDTO, OrderSummaryDTO } from "@/types/order";
 import { OrderTrackerBar } from "./OrderTrackerBar";
@@ -493,12 +494,10 @@ export function MyOrdersPanel({
             const isExpanded = Boolean(expandedIds[order.id]);
             const canCancel =
               order.status === "PENDING" || order.status === "PREPARING";
-            const paymentLabel =
-              order.paymentMethod === "CASH"
-                ? "Cash at Counter"
-                : order.paymentTransaction?.upiApp
-                ? `${order.paymentTransaction.upiApp} UPI`
-                : order.paymentMethod || "UPI";
+            const paymentLabel = formatUpiMethodLabel(
+              order.paymentTransaction?.upiApp,
+              order.paymentMethod
+            );
 
             return (
               <div

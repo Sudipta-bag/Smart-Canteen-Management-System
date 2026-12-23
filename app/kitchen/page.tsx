@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { fetchAuthSession } from "@/lib/clientCache";
+import { formatUpiMethodLabel } from "@/lib/upiLinks";
 import { OrderDTO, OrderStatus } from "@/types/order";
 import { TableDTO, TableStatus } from "@/types/table";
 import { SessionUser } from "@/types/user";
@@ -598,9 +599,10 @@ export default function KitchenDisplayPage() {
                         {order.paymentStatus === "PAID" ? (
                           <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-emerald-700">
                             PAID •{" "}
-                            {order.paymentTransaction?.upiApp
-                              ? `${order.paymentTransaction.upiApp} UPI`
-                              : order.paymentMethod || "UPI"}{" "}
+                            {formatUpiMethodLabel(
+                              order.paymentTransaction?.upiApp,
+                              order.paymentMethod
+                            )}{" "}
                             (₹{Math.round(order.totalAmount)})
                           </span>
                         ) : (

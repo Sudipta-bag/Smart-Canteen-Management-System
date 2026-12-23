@@ -25,7 +25,6 @@ interface CustomerRow {
   semester?: string | null;
   branch?: { id: string; name: string } | null;
   loyaltyPoints: number;
-  walletBalance: number;
   _count?: { orders: number };
 }
 
@@ -109,13 +108,7 @@ export default function CustomersPage() {
                   </span>
                 </div>
               </div>
-              <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center text-xs">
-                <div>
-                  <p className="text-slate-400">Wallet</p>
-                  <p className="font-extrabold text-[#141728]">
-                    ₹{Math.round(c.walletBalance)}
-                  </p>
-                </div>
+              <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-center text-xs">
                 <div>
                   <p className="text-slate-400">Points</p>
                   <p className="font-extrabold text-emerald-600">
